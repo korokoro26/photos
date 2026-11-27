@@ -13,6 +13,8 @@
     <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
     <!-- Supabase JS Client -->
     <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+    <!-- JSZip (PC向け複数画像の一括ZIP保存用) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 
     <style>
         body {
@@ -122,7 +124,7 @@
 
             <!-- ===================== 1. 写真共有ページ ===================== -->
             <div v-if="activeTab === 'photo'" key="photo-tab" class="space-y-5">
-                <!-- 写真投稿エリア -->
+                <!-- 写真投稿エリア（複数枚対応） -->
                 <section 
                     class="border-2 border-dashed rounded-2xl p-4 text-center transition-all duration-200 bg-white"
                     :class="isDragging ? 'border-blue-500 bg-blue-50/50 scale-[0.99]' : 'border-slate-200'"
@@ -130,26 +132,66 @@
                     @dragleave.prevent="isDragging = false"
                     @drop.prevent="handleDrop"
                 >
-                    <div v-if="!imagePreview" class="flex flex-col items-center justify-center py-4">
+                    <!-- 未選択時 -->
+                    <div v-if="selectedImages.length === 0" class="flex flex-col items-center justify-center py-4">
                         <div class="w-11 h-11 rounded-2xl bg-blue-50 flex items-center justify-center text-blue-600 mb-2.5">
-                            <i data-lucide="upload-cloud" class="w-5 h-5"></i>
+                            <i data-lucide="images" class="w-5 h-5"></i>
                         </div>
-                        <p class="text-xs font-semibold text-slate-700 mb-0.5">ドラッグ＆ドロップ / コピペ (Ctrl+V)</p>
+                        <p class="text-xs font-semibold text-slate-700 mb-0.5">複数枚のドラッグ＆ドロップ / コピペ対応</p>
                         <p class="text-[11px] text-slate-400 mb-3.5">5分後に自動消去される高画質共有</p>
 
                         <label class="cursor-pointer bg-blue-600 hover:bg-blue-700 active:scale-95 transition-all text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-sm inline-flex items-center gap-2">
-                            <i data-lucide="image" class="w-4 h-4"></i>
-                            <span>画像を選択</span>
-                            <input type="file" accept="image/*" class="hidden" @change="handleFileSelect">
+                            <i data-lucide="image-plus" class="w-4 h-4"></i>
+                            <span>画像を選択（複数可）</span>
+                            <input type="file" accept="image/*" multiple class="hidden" @change="handleFileSelect">
                         </label>
                     </div>
 
+                    <!-- 選択後の複数プレビュー -->
                     <div v-else class="space-y-3">
-                        <div class="relative rounded-xl overflow-hidden bg-slate-950 p-1 flex items-center justify-center shadow-inner min-h-[160px]">
-                            <img :src="imagePreview" class="w-full h-auto max-h-[55vh] object-contain rounded-lg" alt="Preview">
-                            <button @click="cancelImagePost" type="button" class="absolute top-2.5 right-2.5 bg-black/70 hover:bg-black text-white rounded-full p-1.5 transition-all shadow-md">
+                        <div class="flex items-center justify-between px-0.5">
+                            <span class="text-xs font-semibold text-slate-700">
+                                選択中: {{ selectedImages.length }}枚
+                            </span>
+                            <div class="flex items-center gap-2">
+                                <label class="cursor-pointer text-[11px] font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-lg inline-flex items-center gap-1 transition-all">
+                                    <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                                    <span>追加</span>
+                                    <input type="file" accept="image/*" multiple class="hidden" @change="handleFileSelect">
+                                </label>
+                                <button 
+                                    @click="cancelImagePost" 
+                                    type="button" 
+                                    class="text-[11px] font-medium text-slate-500 hover:text-red-600 px-2 py-1 rounded-lg hover:bg-red-50 transition-all"
+                                >
+                                    クリア
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 1枚だけのときは大きく表示、複数枚のときはグリッド表示 -->
+                        <div v-if="selectedImages.length === 1" class="relative rounded-xl overflow-hidden bg-slate-950 p-1 flex items-center justify-center shadow-inner min-h-[160px]">
+                            <img :src="selectedImages[0].preview" class="w-full h-auto max-h-[50vh] object-contain rounded-lg" alt="Preview">
+                            <button @click="removeSelectedImage(0)" type="button" class="absolute top-2.5 right-2.5 bg-black/70 hover:bg-black text-white rounded-full p-1.5 transition-all shadow-md">
                                 <i data-lucide="x" class="w-4 h-4"></i>
                             </button>
+                        </div>
+
+                        <div v-else class="grid grid-cols-3 gap-2 max-h-[300px] overflow-y-auto p-1">
+                            <div 
+                                v-for="(img, idx) in selectedImages" 
+                                :key="img.id" 
+                                class="relative aspect-square rounded-xl overflow-hidden bg-slate-900 border border-slate-200 group"
+                            >
+                                <img :src="img.preview" class="w-full h-full object-cover" alt="Preview">
+                                <button 
+                                    @click="removeSelectedImage(idx)" 
+                                    type="button" 
+                                    class="absolute top-1 right-1 bg-black/75 hover:bg-red-600 text-white rounded-full p-1 transition-all shadow"
+                                >
+                                    <i data-lucide="x" class="w-3 h-3"></i>
+                                </button>
+                            </div>
                         </div>
 
                         <p v-if="imageErrorMessage" class="text-xs text-red-600 text-left flex items-start gap-1.5 font-medium bg-red-50 p-2.5 rounded-xl border border-red-100">
@@ -158,13 +200,18 @@
                         </p>
 
                         <button 
-                            @click="uploadPhoto" 
+                            @click="uploadPhotos" 
                             :disabled="isUploadingImage"
                             type="button"
                             class="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 active:scale-[0.98] transition-all text-white text-sm font-semibold py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-2"
                         >
                             <i :data-lucide="isUploadingImage ? 'loader-2' : 'send'" class="w-4 h-4" :class="{ 'animate-spin': isUploadingImage }"></i>
-                            <span>{{ isUploadingImage ? '高画質で送信中...' : '画像を共有する (5分間)' }}</span>
+                            <span v-if="isUploadingImage">
+                                送信中 ({{ uploadProgress.current }}/{{ uploadProgress.total }})...
+                            </span>
+                            <span v-else>
+                                {{ selectedImages.length }}枚の画像を共有する (5分間)
+                            </span>
                         </button>
                     </div>
                 </section>
@@ -175,7 +222,20 @@
                         <h2 class="text-xs font-bold text-slate-500 uppercase tracking-wider">
                             共有中の写真 ({{ photos.length }})
                         </h2>
-                        <span class="text-[11px] text-slate-400 flex items-center gap-1">
+
+                        <!-- 一括保存ボタン（2枚以上のとき表示） -->
+                        <button 
+                            v-if="photos.length >= 2"
+                            @click="downloadAllPhotos"
+                            :disabled="isDownloadingAll"
+                            type="button"
+                            class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 active:scale-95 text-white text-[11px] font-semibold px-3 py-1.5 rounded-full shadow-sm flex items-center gap-1.5 transition-all"
+                        >
+                            <i :data-lucide="isDownloadingAll ? 'loader-2' : 'download'" class="w-3.5 h-3.5" :class="{ 'animate-spin': isDownloadingAll }"></i>
+                            <span v-if="isDownloadingAll">準備中 ({{ downloadProgress.current }}/{{ downloadProgress.total }})</span>
+                            <span v-else>すべて保存 ({{ photos.length }}枚)</span>
+                        </button>
+                        <span v-else class="text-[11px] text-slate-400 flex items-center gap-1">
                             <i data-lucide="clock" class="w-3 h-3"></i> 5分で消滅
                         </span>
                     </div>
@@ -219,15 +279,14 @@
                                 <div class="flex justify-between items-center px-1 pt-2.5">
                                     <span class="text-[11px] text-slate-400">{{ formatCreatedTime(photo.createdAt) }} 投稿</span>
                                     <div class="flex items-center gap-1.5">
-                                        <a 
-                                            :href="photo.src" 
-                                            download
-                                            target="_blank"
-                                            class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-all"
+                                        <button 
+                                            @click="downloadSinglePhoto(photo)"
+                                            type="button"
+                                            class="bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-all"
                                         >
                                             <i data-lucide="download" class="w-3.5 h-3.5"></i>
                                             <span>保存</span>
-                                        </a>
+                                        </button>
                                         <button 
                                             @click="handleConfirmDelete('photo', photo.id)" 
                                             type="button" 
@@ -248,7 +307,7 @@
                             <i data-lucide="ghost" class="w-5 h-5"></i>
                         </div>
                         <p class="text-sm font-medium text-slate-500">共有中の写真はありません</p>
-                        <p class="text-xs text-slate-400 mt-1">画像を選択またはペーストして共有を開始できます</p>
+                        <p class="text-xs text-slate-400 mt-1">画像をまとめて選択・ペーストして共有できます</p>
                     </div>
                 </section>
             </div>
@@ -778,15 +837,17 @@
                         if (toastTimer) clearTimeout(toastTimer);
                         toastTimer = setTimeout(() => {
                             toast.value.show = false;
-                        }, 2200);
+                        }, 2400);
                     };
 
-                    // 画像用 State
+                    // 画像用 State（複数枚対応）
                     const photos = ref([]);
-                    const imagePreview = ref(null);
-                    const selectedFile = ref(null);
+                    const selectedImages = ref([]); // [{ id, file, preview }]
                     const imageErrorMessage = ref('');
                     const isUploadingImage = ref(false);
+                    const uploadProgress = ref({ current: 0, total: 0 });
+                    const isDownloadingAll = ref(false);
+                    const downloadProgress = ref({ current: 0, total: 0 });
                     const isDragging = ref(false);
 
                     // テキスト用 State
@@ -921,7 +982,6 @@
                         }
                     };
 
-                    // バックグラウンド復帰時・オンライン復帰時に自動同期
                     const handleVisibilityChange = () => {
                         if (document.visibilityState === 'visible') {
                             now.value = Date.now();
@@ -936,7 +996,7 @@
                         showToast('オンラインに復帰しました');
                     };
 
-                    // ===================== 写真関連処理 =====================
+                    // ===================== 写真関連処理（複数枚対応） =====================
                     const fetchPhotos = async () => {
                         if (!supabase) return;
                         try {
@@ -961,37 +1021,198 @@
                         }
                     };
 
-                    const uploadPhoto = async () => {
-                        if (!selectedFile.value || !supabase) return;
+                    const processImageFiles = (fileList) => {
+                        imageErrorMessage.value = '';
+                        if (!fileList || fileList.length === 0) return;
+
+                        const files = Array.from(fileList);
+                        let invalidCount = 0;
+
+                        files.forEach(file => {
+                            if (!file.type.startsWith('image/')) {
+                                invalidCount++;
+                                return;
+                            }
+                            const previewUrl = URL.createObjectURL(file);
+                            selectedImages.value.push({
+                                id: `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+                                file,
+                                preview: previewUrl
+                            });
+                        });
+
+                        if (invalidCount > 0) {
+                            imageErrorMessage.value = '画像以外のファイルは除外されました。';
+                        }
+                        refreshIcons();
+                    };
+
+                    const handleFileSelect = (e) => {
+                        processImageFiles(e.target.files);
+                        e.target.value = ''; // 同じファイルを再選択可能にする
+                    };
+
+                    const handleDrop = (e) => {
+                        isDragging.value = false;
+                        processImageFiles(e.dataTransfer.files);
+                    };
+
+                    const removeSelectedImage = (index) => {
+                        const target = selectedImages.value[index];
+                        if (target?.preview) URL.revokeObjectURL(target.preview);
+                        selectedImages.value.splice(index, 1);
+                        refreshIcons();
+                    };
+
+                    const cancelImagePost = () => {
+                        selectedImages.value.forEach(item => {
+                            if (item.preview) URL.revokeObjectURL(item.preview);
+                        });
+                        selectedImages.value = [];
+                        imageErrorMessage.value = '';
+                        refreshIcons();
+                    };
+
+                    const uploadPhotos = async () => {
+                        if (selectedImages.value.length === 0 || !supabase) return;
                         isUploadingImage.value = true;
                         imageErrorMessage.value = '';
+                        uploadProgress.value = { current: 0, total: selectedImages.value.length };
+
+                        const failedItems = [];
+                        const expiresAtIso = new Date(Date.now() + EXPIRATION_TIME_MS).toISOString();
+
                         try {
-                            const file = selectedFile.value;
-                            const fileExt = file.type?.includes('/') ? file.type.split('/')[1].replace('jpeg', 'jpg') : 'jpg';
-                            const fileName = `hd_${Date.now()}_${Math.random().toString(36).substring(2, 9)}.${fileExt}`;
+                            for (const item of selectedImages.value) {
+                                try {
+                                    const file = item.file;
+                                    const fileExt = file.type?.includes('/') ? file.type.split('/')[1].replace('jpeg', 'jpg') : 'jpg';
+                                    const fileName = `hd_${Date.now()}_${Math.random().toString(36).substring(2, 9)}.${fileExt}`;
 
-                            const { error: storageError } = await supabase.storage
-                                .from('photos')
-                                .upload(fileName, file, { cacheControl: '3600', upsert: false });
-                            if (storageError) throw new Error(`【Storageエラー】${storageError.message}`);
+                                    const { error: storageError } = await supabase.storage
+                                        .from('photos')
+                                        .upload(fileName, file, { cacheControl: '3600', upsert: false });
+                                    if (storageError) throw new Error(storageError.message);
 
-                            const { data: publicUrlData } = supabase.storage.from('photos').getPublicUrl(fileName);
-                            const expiresAtIso = new Date(Date.now() + EXPIRATION_TIME_MS).toISOString();
+                                    const { data: publicUrlData } = supabase.storage.from('photos').getPublicUrl(fileName);
 
-                            const { error: dbError } = await supabase.from('photos').insert([{
-                                image_url: publicUrlData.publicUrl,
-                                caption: null,
-                                expires_at: expiresAtIso
-                            }]);
-                            if (dbError) throw new Error(`【DBエラー】${dbError.message}`);
+                                    const { error: dbError } = await supabase.from('photos').insert([{
+                                        image_url: publicUrlData.publicUrl,
+                                        caption: null,
+                                        expires_at: expiresAtIso
+                                    }]);
+                                    if (dbError) throw new Error(dbError.message);
 
-                            cancelImagePost();
+                                    uploadProgress.value.current++;
+                                } catch (err) {
+                                    console.error('Single upload failed:', err);
+                                    failedItems.push(item);
+                                }
+                            }
+
+                            const successCount = uploadProgress.value.current;
+                            if (failedItems.length === 0) {
+                                cancelImagePost();
+                                showToast(`${successCount}枚の写真を共有しました`);
+                            } else {
+                                selectedImages.value = failedItems;
+                                imageErrorMessage.value = `${failedItems.length}枚の送信に失敗しました。再度お試しください。`;
+                                if (successCount > 0) showToast(`${successCount}枚を共有しました`);
+                            }
                             await fetchPhotos();
-                            showToast('写真を共有しました');
-                        } catch (err) {
-                            imageErrorMessage.value = err.message || 'アップロードに失敗しました。';
                         } finally {
                             isUploadingImage.value = false;
+                            refreshIcons();
+                        }
+                    };
+
+                    // 単体画像の保存（確実なダウンロード）
+                    const downloadSinglePhoto = async (photo) => {
+                        try {
+                            const res = await fetch(photo.src);
+                            const blob = await res.blob();
+                            const ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+                            const fileName = `SnapVanis_${photo.id}.${ext}`;
+
+                            const blobUrl = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = blobUrl;
+                            a.download = fileName;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            setTimeout(() => URL.revokeObjectURL(blobUrl), 3000);
+                        } catch (err) {
+                            // CORS等でfetchできない場合のフォールバック
+                            window.open(photo.src, '_blank');
+                        }
+                    };
+
+                    // 複数画像の一括保存（スマホはOS共有シート、PCはZIPダウンロード）
+                    const downloadAllPhotos = async () => {
+                        if (photos.value.length === 0 || isDownloadingAll.value) return;
+                        isDownloadingAll.value = true;
+                        downloadProgress.value = { current: 0, total: photos.value.length };
+
+                        try {
+                            const fetchedFiles = [];
+                            for (let i = 0; i < photos.value.length; i++) {
+                                const photo = photos.value[i];
+                                const res = await fetch(photo.src);
+                                const blob = await res.blob();
+                                const ext = (blob.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg');
+                                const fileName = `photo_${String(i + 1).padStart(2, '0')}.${ext}`;
+                                fetchedFiles.push({
+                                    file: new File([blob], fileName, { type: blob.type || 'image/jpeg' }),
+                                    blob,
+                                    fileName
+                                });
+                                downloadProgress.value.current = i + 1;
+                            }
+
+                            // 1. スマホ向け：Web Share API（複数ファイルをカメラロール等へ一括保存）
+                            const filesArray = fetchedFiles.map(f => f.file);
+                            const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+                            if (isMobile && navigator.canShare && navigator.canShare({ files: filesArray })) {
+                                try {
+                                    await navigator.share({
+                                        files: filesArray,
+                                        title: `SnapVanis (${filesArray.length}枚)`
+                                    });
+                                    showToast('共有シートを開きました');
+                                    return;
+                                } catch (shareErr) {
+                                    if (shareErr.name === 'AbortError') return; // ユーザーがキャンセル
+                                    // それ以外のエラー時は下のZIPダウンロードへフォールバック
+                                }
+                            }
+
+                            // 2. PC・フォールバック向け：ZIPにまとめて一括ダウンロード
+                            if (typeof window.JSZip !== 'undefined') {
+                                const zip = new JSZip();
+                                fetchedFiles.forEach(({ blob, fileName }) => {
+                                    zip.file(fileName, blob);
+                                });
+                                const zipBlob = await zip.generateAsync({ type: 'blob' });
+                                const zipUrl = URL.createObjectURL(zipBlob);
+                                const a = document.createElement('a');
+                                const timeTag = new Date().toTimeString().slice(0, 5).replace(':', '');
+                                a.href = zipUrl;
+                                a.download = `SnapVanis_photos_${timeTag}.zip`;
+                                document.body.appendChild(a);
+                                a.click();
+                                document.body.removeChild(a);
+                                setTimeout(() => URL.revokeObjectURL(zipUrl), 5000);
+                                showToast(`${fetchedFiles.length}枚をZIPで保存しました`);
+                            } else {
+                                showToast('ZIP機能の読み込みに失敗しました', 'error');
+                            }
+                        } catch (err) {
+                            console.error('Bulk download error:', err);
+                            showToast('一括保存に失敗しました', 'error');
+                        } finally {
+                            isDownloadingAll.value = false;
+                            refreshIcons();
                         }
                     };
 
@@ -1002,35 +1223,6 @@
                             await fetchPhotos();
                             showToast('写真を削除しました');
                         }
-                    };
-
-                    const cancelImagePost = () => {
-                        imagePreview.value = null;
-                        selectedFile.value = null;
-                        imageErrorMessage.value = '';
-                        refreshIcons();
-                    };
-
-                    const processImageFile = (file) => {
-                        imageErrorMessage.value = '';
-                        if (!file) return;
-                        if (!file.type.startsWith('image/')) {
-                            imageErrorMessage.value = '画像ファイル（PNG, JPG等）を選択してください。';
-                            return;
-                        }
-                        selectedFile.value = file;
-                        const reader = new FileReader();
-                        reader.onload = (e) => {
-                            imagePreview.value = e.target.result;
-                            refreshIcons();
-                        };
-                        reader.readAsDataURL(file);
-                    };
-
-                    const handleFileSelect = (e) => processImageFile(e.target.files?.[0]);
-                    const handleDrop = (e) => {
-                        isDragging.value = false;
-                        processImageFile(e.dataTransfer.files?.[0]);
                     };
 
                     // ===================== 文章関連処理 =====================
@@ -1305,18 +1497,22 @@
                         }
                     };
 
-                    // スマートペースト（どのタブにいても画像ペーストをキャッチして画像タブへ遷移）
+                    // スマートペースト（複数画像もまとめてキャッチ）
                     const handlePaste = (event) => {
                         if (event.target.tagName === 'TEXTAREA' || event.target.tagName === 'INPUT') return;
                         const items = (event.clipboardData || event.originalEvent?.clipboardData)?.items;
                         if (!items) return;
+                        const pastedImages = [];
                         for (let item of items) {
                             if (item.kind === 'file' && item.type.startsWith('image/')) {
-                                activeTab.value = 'photo';
-                                processImageFile(item.getAsFile());
-                                showToast('画像を読み込みました');
-                                break;
+                                const file = item.getAsFile();
+                                if (file) pastedImages.push(file);
                             }
+                        }
+                        if (pastedImages.length > 0) {
+                            activeTab.value = 'photo';
+                            processImageFiles(pastedImages);
+                            showToast(`${pastedImages.length}枚の画像を読み込みました`);
                         }
                     };
 
@@ -1373,6 +1569,7 @@
                     onUnmounted(() => {
                         if (timerInterval) clearInterval(timerInterval);
                         unsubscribeRealtime();
+                        cancelImagePost();
                         window.removeEventListener('paste', handlePaste);
                         document.removeEventListener('visibilitychange', handleVisibilityChange);
                         window.removeEventListener('online', handleOnline);
@@ -1382,8 +1579,10 @@
                         activeTab, switchTab, headerIcon, headerIconColor, headerIconBg,
                         isRefreshing, lastSyncedAt, refreshAll, toast, lightboxSrc,
                         confirmDeleteKey, handleConfirmDelete,
-                        photos, imagePreview, imageErrorMessage, isUploadingImage, isDragging,
-                        handleFileSelect, handleDrop, uploadPhoto, cancelImagePost,
+                        photos, selectedImages, imageErrorMessage, isUploadingImage, uploadProgress,
+                        isDownloadingAll, downloadProgress, isDragging,
+                        handleFileSelect, handleDrop, removeSelectedImage, uploadPhotos, cancelImagePost,
+                        downloadSinglePhoto, downloadAllPhotos,
                         texts, textContent, textErrorMessage, isUploadingText, submitText, copyText, copiedId, pasteFromClipboard,
                         isTextExpanded, toggleTextExpand,
                         excels, selectedExcelFile, excelErrorMessage, isUploadingExcel, isDraggingExcel,
