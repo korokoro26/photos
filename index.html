@@ -2,16 +2,16 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Instant Share - SnapVanis</title>
 
-    <!-- Tailwind CSS (スタイリング) -->
+    <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Lucide Icons (アイコン) -->
+    <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
-    <!-- Vue.js 3 (UIフレームワーク) -->
+    <!-- Vue.js 3 -->
     <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
-    <!-- Supabase JS Client (データベース/ストレージ) -->
+    <!-- Supabase JS Client -->
     <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
 
     <style>
@@ -19,41 +19,93 @@
             font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
             -webkit-font-smoothing: antialiased;
             background-color: #F2F2F7;
+            overscroll-behavior-y: contain;
         }
         
         [v-cloak] {
             display: none !important;
         }
 
-        .tab-content-enter-active, .tab-content-leave-active {
-            transition: opacity 0.15s ease;
-        }
-        .tab-content-enter-from, .tab-content-leave-to {
-            opacity: 0;
+        .pb-safe {
+            padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
         }
 
         @keyframes badge-pulse {
             0%, 100% { transform: scale(1); }
-            50% { transform: scale(1.15); }
+            50% { transform: scale(1.12); }
         }
         .animate-badge {
             animation: badge-pulse 2s infinite ease-in-out;
         }
+
+        .toast-enter-active, .toast-leave-active {
+            transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        .toast-enter-from, .toast-leave-to {
+            opacity: 0;
+            transform: translate(-50%, -12px);
+        }
     </style>
 </head>
-<body class="text-slate-900 min-h-screen flex flex-col justify-between selection:bg-rose-500 selection:text-white">
+<body class="text-slate-900 min-h-screen flex flex-col justify-between selection:bg-blue-500 selection:text-white">
 
-    <div id="app" v-cloak class="flex-1 flex flex-col max-w-md mx-auto w-full min-h-screen bg-white shadow-xl relative pb-24">
+    <div id="app" v-cloak class="flex-1 flex flex-col max-w-md mx-auto w-full min-h-screen bg-slate-50 shadow-xl relative pb-24">
         
-        <!-- ヘッダー -->
-        <header class="sticky top-0 z-30 bg-white/80 backdrop-blur-md border-b border-slate-200/80 px-4 py-3 flex justify-between items-center">
-            <div class="flex items-center gap-2">
-                <i :data-lucide="headerIcon" 
-                   :class="headerIconColor"
-                   class="w-6 h-6 transition-all"></i>
-                <h1 class="font-bold text-lg tracking-tight">SnapVanis</h1>
+        <!-- トースト通知 -->
+        <transition name="toast">
+            <div 
+                v-if="toast.show" 
+                class="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full shadow-lg text-xs font-semibold flex items-center gap-2 whitespace-nowrap backdrop-blur-md"
+                :class="toast.type === 'error' ? 'bg-red-600/95 text-white' : 'bg-slate-900/90 text-white'"
+            >
+                <i :data-lucide="toast.type === 'error' ? 'alert-circle' : 'check-circle-2'" class="w-3.5 h-3.5"></i>
+                <span>{{ toast.message }}</span>
             </div>
-            <span class="text-[10px] text-slate-400 font-mono">v2.7.0 (Quad Mode)</span>
+        </transition>
+
+        <!-- 画像拡大ライトボックス -->
+        <div 
+            v-if="lightboxSrc" 
+            @click="lightboxSrc = null"
+            class="fixed inset-0 z-50 bg-black/95 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+            <button 
+                @click="lightboxSrc = null" 
+                type="button" 
+                class="absolute top-4 right-4 bg-white/15 hover:bg-white/25 text-white p-2.5 rounded-full transition-all"
+            >
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+            <img :src="lightboxSrc" @click.stop class="max-w-full max-h-[85vh] object-contain rounded-lg shadow-2xl" alt="Full preview">
+        </div>
+
+        <!-- ヘッダー -->
+        <header class="sticky top-0 z-30 bg-white/85 backdrop-blur-md border-b border-slate-200/80 px-4 py-3 flex justify-between items-center">
+            <div class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-xl flex items-center justify-center transition-colors" :class="headerIconBg">
+                    <i :data-lucide="headerIcon" :class="headerIconColor" class="w-4.5 h-4.5"></i>
+                </div>
+                <div>
+                    <h1 class="font-bold text-base tracking-tight leading-none">SnapVanis</h1>
+                    <p class="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
+                        <span class="w-1.5 h-1.5 rounded-full" :class="configError ? 'bg-red-500' : 'bg-emerald-500'"></span>
+                        <span v-if="lastSyncedAt">更新 {{ formatCreatedTime(lastSyncedAt) }}</span>
+                        <span v-else>接続中...</span>
+                    </p>
+                </div>
+            </div>
+
+            <!-- 手動リロードボタン -->
+            <button 
+                @click="refreshAll(true)" 
+                :disabled="isRefreshing"
+                type="button"
+                class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 text-xs font-medium transition-all disabled:opacity-60"
+                title="最新データを取得"
+            >
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5" :class="{ 'animate-spin': isRefreshing }"></i>
+                <span>更新</span>
+            </button>
         </header>
 
         <!-- APIキー未設定アラート -->
@@ -61,9 +113,7 @@
             <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0 mt-0.5"></i>
             <div>
                 <p class="font-bold">Supabase接続エラー</p>
-                <p class="text-[11px] mt-0.5 text-amber-700">
-                    URLまたはAPIキーの設定を確認してください。
-                </p>
+                <p class="text-[11px] mt-0.5 text-amber-700">URLまたはAPIキーの設定を確認してください。</p>
             </div>
         </div>
 
@@ -71,45 +121,38 @@
         <main class="p-4 flex-1">
 
             <!-- ===================== 1. 写真共有ページ ===================== -->
-            <div v-if="activeTab === 'photo'" key="photo-tab" class="space-y-6">
+            <div v-if="activeTab === 'photo'" key="photo-tab" class="space-y-5">
                 <!-- 写真投稿エリア -->
                 <section 
-                    class="border-2 border-dashed rounded-2xl p-4 text-center transition-all duration-200"
-                    :class="isDragging ? 'border-blue-500 bg-blue-50/50 scale-[0.99]' : 'border-slate-300 bg-slate-50'"
+                    class="border-2 border-dashed rounded-2xl p-4 text-center transition-all duration-200 bg-white"
+                    :class="isDragging ? 'border-blue-500 bg-blue-50/50 scale-[0.99]' : 'border-slate-200'"
                     @dragover.prevent="isDragging = true"
                     @dragleave.prevent="isDragging = false"
                     @drop.prevent="handleDrop"
                 >
-                    <!-- ファイル未選択時 -->
-                    <div v-if="!imagePreview" class="flex flex-col items-center justify-center py-6">
-                        <div class="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center text-blue-600 mb-2">
-                            <i data-lucide="upload-cloud" class="w-6 h-6"></i>
+                    <div v-if="!imagePreview" class="flex flex-col items-center justify-center py-4">
+                        <div class="w-11 h-11 rounded-2xl bg-blue-50 flex items-center justify-center text-blue-600 mb-2.5">
+                            <i data-lucide="upload-cloud" class="w-5 h-5"></i>
                         </div>
-                        
-                        <p class="text-xs font-semibold text-slate-700 mb-1">
-                            ドラッグ＆ドロップ または コピペ（Ctrl+V）
-                        </p>
-                        <p class="text-[11px] text-slate-400 mb-4">
-                            5分後に自動消去される高画質共有
-                        </p>
+                        <p class="text-xs font-semibold text-slate-700 mb-0.5">ドラッグ＆ドロップ / コピペ (Ctrl+V)</p>
+                        <p class="text-[11px] text-slate-400 mb-3.5">5分後に自動消去される高画質共有</p>
 
-                        <label class="cursor-pointer bg-blue-600 hover:bg-blue-700 active:scale-95 transition-all text-white text-sm font-medium px-4 py-2 rounded-full shadow-sm flex items-center gap-2 inline-flex">
+                        <label class="cursor-pointer bg-blue-600 hover:bg-blue-700 active:scale-95 transition-all text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-sm inline-flex items-center gap-2">
                             <i data-lucide="image" class="w-4 h-4"></i>
-                            <span>画像ファイルを選択</span>
+                            <span>画像を選択</span>
                             <input type="file" accept="image/*" class="hidden" @change="handleFileSelect">
                         </label>
                     </div>
 
-                    <!-- 選択後のプレビュー -->
                     <div v-else class="space-y-3">
                         <div class="relative rounded-xl overflow-hidden bg-slate-950 p-1 flex items-center justify-center shadow-inner min-h-[160px]">
-                            <img :src="imagePreview" class="w-full h-auto max-h-[65vh] object-contain rounded-lg" alt="Preview">
-                            <button @click="cancelImagePost" type="button" class="absolute top-3 right-3 bg-black/70 hover:bg-black text-white rounded-full p-1.5 transition-all shadow-md z-10">
+                            <img :src="imagePreview" class="w-full h-auto max-h-[55vh] object-contain rounded-lg" alt="Preview">
+                            <button @click="cancelImagePost" type="button" class="absolute top-2.5 right-2.5 bg-black/70 hover:bg-black text-white rounded-full p-1.5 transition-all shadow-md">
                                 <i data-lucide="x" class="w-4 h-4"></i>
                             </button>
                         </div>
 
-                        <p v-if="imageErrorMessage" class="text-xs text-red-500 text-left flex items-start gap-1 font-medium bg-red-50 p-2 rounded-lg border border-red-100">
+                        <p v-if="imageErrorMessage" class="text-xs text-red-600 text-left flex items-start gap-1.5 font-medium bg-red-50 p-2.5 rounded-xl border border-red-100">
                             <i data-lucide="alert-circle" class="w-4 h-4 shrink-0 mt-0.5"></i>
                             <span>{{ imageErrorMessage }}</span>
                         </p>
@@ -118,22 +161,22 @@
                             @click="uploadPhoto" 
                             :disabled="isUploadingImage"
                             type="button"
-                            class="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 active:scale-98 transition-all text-white text-sm font-semibold py-2.5 rounded-xl shadow-md flex items-center justify-center gap-2"
+                            class="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 active:scale-[0.98] transition-all text-white text-sm font-semibold py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-2"
                         >
-                            <i data-lucide="send" class="w-4 h-4"></i>
-                            <span>{{ isUploadingImage ? '高画質で送信中...' : '画像共有を開始する' }}</span>
+                            <i :data-lucide="isUploadingImage ? 'loader-2' : 'send'" class="w-4 h-4" :class="{ 'animate-spin': isUploadingImage }"></i>
+                            <span>{{ isUploadingImage ? '高画質で送信中...' : '画像を共有する (5分間)' }}</span>
                         </button>
                     </div>
                 </section>
 
                 <!-- 写真一覧 -->
                 <section>
-                    <div class="flex items-center justify-between mb-3 px-1">
-                        <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                    <div class="flex items-center justify-between mb-2.5 px-1">
+                        <h2 class="text-xs font-bold text-slate-500 uppercase tracking-wider">
                             共有中の写真 ({{ photos.length }})
                         </h2>
-                        <span class="text-xs text-slate-400 flex items-center gap-1">
-                            <i data-lucide="clock" class="w-3.5 h-3.5"></i> 5分で消滅
+                        <span class="text-[11px] text-slate-400 flex items-center gap-1">
+                            <i data-lucide="clock" class="w-3 h-3"></i> 5分で消滅
                         </span>
                     </div>
 
@@ -141,62 +184,121 @@
                         <div 
                             v-for="photo in photos" 
                             :key="photo.id" 
-                            class="bg-white border border-slate-100 rounded-2xl p-2.5 shadow-sm transition-all hover:shadow-md"
+                            class="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm"
                         >
-                            <div class="relative rounded-xl overflow-hidden bg-slate-950 p-1 flex items-center justify-center min-h-[180px]">
-                                <img :src="photo.src" class="w-full h-auto max-h-[75vh] object-contain rounded-lg" alt="Shared photo">
-                                
-                                <div class="absolute top-3 left-3 bg-black/70 backdrop-blur-md text-white text-[11px] font-mono font-medium px-2.5 py-1 rounded-full flex items-center gap-1 shadow-md z-10">
-                                    <i data-lucide="timer" class="w-3.5 h-3.5 text-amber-400"></i>
-                                    <span>残り {{ formatTimeLeft(photo.expiresAt) }}</span>
-                                </div>
-
-                                <button 
-                                    @click="deletePhoto(photo.id)" 
-                                    type="button" 
-                                    class="absolute top-3 right-3 bg-black/70 hover:bg-red-600 backdrop-blur-md text-white p-1.5 rounded-full transition-all shadow-md z-10"
-                                    title="削除"
-                                >
-                                    <i data-lucide="trash-2" class="w-4 h-4"></i>
-                                </button>
+                            <!-- 残り時間プログレスバー -->
+                            <div class="h-1 w-full bg-slate-100">
+                                <div 
+                                    class="h-full transition-all duration-1000"
+                                    :class="isUrgent(photo.expiresAt) ? 'bg-red-500' : 'bg-blue-500'"
+                                    :style="{ width: getProgressPercent(photo.expiresAt) + '%' }"
+                                ></div>
                             </div>
 
-                            <div class="flex justify-between items-center px-1 pt-2 text-[10px] text-slate-400">
-                                <span>高画質写真</span>
-                                <span>投稿日時: {{ formatCreatedTime(photo.createdAt) }}</span>
+                            <div class="p-2.5">
+                                <div 
+                                    @click="lightboxSrc = photo.src"
+                                    class="relative rounded-xl overflow-hidden bg-slate-950 p-1 flex items-center justify-center min-h-[180px] cursor-zoom-in group"
+                                >
+                                    <img :src="photo.src" class="w-full h-auto max-h-[65vh] object-contain rounded-lg" alt="Shared photo">
+                                    
+                                    <div 
+                                        class="absolute top-2.5 left-2.5 backdrop-blur-md text-white text-[11px] font-mono font-semibold px-2.5 py-1 rounded-full flex items-center gap-1 shadow-md"
+                                        :class="isUrgent(photo.expiresAt) ? 'bg-red-600/90' : 'bg-black/70'"
+                                    >
+                                        <i data-lucide="timer" class="w-3 h-3"></i>
+                                        <span>{{ formatTimeLeft(photo.expiresAt) }}</span>
+                                    </div>
+
+                                    <div class="absolute bottom-2.5 right-2.5 bg-black/60 text-white text-[10px] px-2 py-1 rounded-full opacity-80 group-hover:opacity-100 flex items-center gap-1">
+                                        <i data-lucide="maximize-2" class="w-3 h-3"></i>
+                                        <span>拡大</span>
+                                    </div>
+                                </div>
+
+                                <div class="flex justify-between items-center px-1 pt-2.5">
+                                    <span class="text-[11px] text-slate-400">{{ formatCreatedTime(photo.createdAt) }} 投稿</span>
+                                    <div class="flex items-center gap-1.5">
+                                        <a 
+                                            :href="photo.src" 
+                                            download
+                                            target="_blank"
+                                            class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-all"
+                                        >
+                                            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                                            <span>保存</span>
+                                        </a>
+                                        <button 
+                                            @click="handleConfirmDelete('photo', photo.id)" 
+                                            type="button" 
+                                            class="px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-all"
+                                            :class="confirmDeleteKey === 'photo-' + photo.id ? 'bg-red-600 text-white' : 'text-slate-400 hover:text-red-600 hover:bg-red-50'"
+                                        >
+                                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                            <span v-if="confirmDeleteKey === 'photo-' + photo.id">削除する</span>
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
 
-                    <div v-else class="text-center py-12 px-4 border border-dashed border-slate-200 rounded-2xl bg-white/50">
-                        <div class="w-12 h-12 mx-auto mb-3 text-slate-300 flex items-center justify-center rounded-full bg-slate-100">
-                            <i data-lucide="ghost" class="w-6 h-6"></i>
+                    <div v-else class="text-center py-10 px-4 border border-dashed border-slate-200 rounded-2xl bg-white">
+                        <div class="w-11 h-11 mx-auto mb-2.5 text-slate-300 flex items-center justify-center rounded-full bg-slate-50">
+                            <i data-lucide="ghost" class="w-5 h-5"></i>
                         </div>
-                        <p class="text-sm font-medium text-slate-500">投稿された写真はありません</p>
-                        <p class="text-xs text-slate-400 mt-1">画像をドラッグ＆ドロップ、または貼り付け（Ctrl+V）で5分間共有できます。</p>
+                        <p class="text-sm font-medium text-slate-500">共有中の写真はありません</p>
+                        <p class="text-xs text-slate-400 mt-1">画像を選択またはペーストして共有を開始できます</p>
                     </div>
                 </section>
             </div>
 
             <!-- ===================== 2. 文章共有ページ ===================== -->
-            <div v-if="activeTab === 'text'" key="text-tab" class="space-y-6">
-                <!-- テキスト投稿エリア -->
-                <section class="bg-slate-50 border border-slate-200 rounded-2xl p-4 shadow-sm">
-                    <div class="mb-3">
-                        <label for="text-input" class="block text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1.5">
+            <div v-if="activeTab === 'text'" key="text-tab" class="space-y-5">
+                <section class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-sm transition-all">
+                    <div class="flex items-center justify-between mb-2.5">
+                        <label for="text-input" class="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                             <i data-lucide="edit-3" class="w-4 h-4 text-blue-600"></i>
                             <span>共有するテキスト</span>
                         </label>
+                        <div class="flex items-center gap-1.5">
+                            <button 
+                                @click="pasteFromClipboard" 
+                                type="button"
+                                class="text-[11px] font-medium text-blue-600 bg-blue-50/70 hover:bg-blue-100 px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all"
+                            >
+                                <i data-lucide="clipboard-paste" class="w-3.5 h-3.5"></i>
+                                <span>貼り付け</span>
+                            </button>
+                            <button 
+                                @click="toggleTextExpand" 
+                                type="button"
+                                class="text-[11px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all"
+                                :title="isTextExpanded ? '入力欄を元のサイズに戻す' : '入力欄を広くする'"
+                            >
+                                <i :data-lucide="isTextExpanded ? 'minimize-2' : 'maximize-2'" class="w-3.5 h-3.5"></i>
+                                <span>{{ isTextExpanded ? '戻す' : '広くする' }}</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="relative">
                         <textarea 
                             id="text-input"
                             v-model="textContent" 
-                            rows="4" 
-                            placeholder="共有したい文章、URL、メモ、コードを入力または貼り付け..."
-                            class="w-full text-sm bg-white border border-slate-200 rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all resize-none shadow-inner"
+                            @keydown.ctrl.enter.prevent="submitText"
+                            @keydown.meta.enter.prevent="submitText"
+                            :rows="isTextExpanded ? 13 : 5"
+                            placeholder="ここに文章・URL・メモ・コードを入力または貼り付け&#10;（PCは Ctrl+Enter でそのまま送信できます）"
+                            class="w-full text-base leading-relaxed text-slate-900 placeholder:text-slate-500 bg-white border border-slate-300 rounded-xl p-3.5 focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 transition-all resize-y"
+                            :class="isTextExpanded ? 'min-h-[320px]' : 'min-h-[130px]'"
                         ></textarea>
+                        <span v-if="textContent.length > 0" class="absolute bottom-2.5 right-3 text-[10px] font-mono text-slate-400 bg-white/90 px-1.5 py-0.5 rounded">
+                            {{ textContent.length }}文字
+                        </span>
                     </div>
 
-                    <p v-if="textErrorMessage" class="text-xs text-red-500 mb-3 flex items-start gap-1 font-medium bg-red-50 p-2 rounded-lg border border-red-100">
+                    <p v-if="textErrorMessage" class="text-xs text-red-600 mt-2 flex items-start gap-1.5 font-medium bg-red-50 p-2 rounded-lg border border-red-100">
                         <i data-lucide="alert-circle" class="w-4 h-4 shrink-0 mt-0.5"></i>
                         <span>{{ textErrorMessage }}</span>
                     </p>
@@ -205,21 +307,20 @@
                         @click="submitText" 
                         :disabled="isUploadingText || !textContent.trim()"
                         type="button"
-                        class="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 active:scale-98 transition-all text-white text-sm font-semibold py-2.5 rounded-xl shadow-md flex items-center justify-center gap-2"
+                        class="w-full mt-3 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 active:scale-[0.98] transition-all text-white text-sm font-semibold py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-2"
                     >
-                        <i data-lucide="send" class="w-4 h-4"></i>
-                        <span>{{ isUploadingText ? '共有中...' : '文章共有を開始する (5分間)' }}</span>
+                        <i :data-lucide="isUploadingText ? 'loader-2' : 'send'" class="w-4 h-4" :class="{ 'animate-spin': isUploadingText }"></i>
+                        <span>{{ isUploadingText ? '共有中...' : '文章を共有する (5分間)' }}</span>
                     </button>
                 </section>
 
-                <!-- テキスト一覧 -->
                 <section>
-                    <div class="flex items-center justify-between mb-3 px-1">
-                        <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                    <div class="flex items-center justify-between mb-2.5 px-1">
+                        <h2 class="text-xs font-bold text-slate-500 uppercase tracking-wider">
                             共有中の文章 ({{ texts.length }})
                         </h2>
-                        <span class="text-xs text-slate-400 flex items-center gap-1">
-                            <i data-lucide="clock" class="w-3.5 h-3.5"></i> 5分で消滅
+                        <span class="text-[11px] text-slate-400 flex items-center gap-1">
+                            <i data-lucide="clock" class="w-3 h-3"></i> 5分で消滅
                         </span>
                     </div>
 
@@ -227,103 +328,108 @@
                         <div 
                             v-for="item in texts" 
                             :key="item.id"
-                            class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all relative overflow-hidden"
+                            class="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm"
                         >
-                            <div class="flex items-center justify-between mb-2">
-                                <span class="inline-flex items-center gap-1 text-[11px] font-mono font-medium px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/60">
-                                    <i data-lucide="timer" class="w-3 h-3 text-amber-500"></i>
-                                    残り {{ formatTimeLeft(item.expiresAt) }}
-                                </span>
+                            <div class="h-1 w-full bg-slate-100">
+                                <div 
+                                    class="h-full transition-all duration-1000"
+                                    :class="isUrgent(item.expiresAt) ? 'bg-red-500' : 'bg-blue-500'"
+                                    :style="{ width: getProgressPercent(item.expiresAt) + '%' }"
+                                ></div>
+                            </div>
 
-                                <div class="flex items-center gap-1">
-                                    <button 
-                                        @click="copyText(item.content, item.id)" 
-                                        type="button" 
-                                        class="text-slate-400 hover:text-blue-600 p-1.5 rounded-lg hover:bg-blue-50 transition-all flex items-center gap-1 text-xs"
-                                        :title="copiedId === item.id ? 'コピー完了' : 'コピー'"
+                            <div class="p-3.5">
+                                <div class="flex items-center justify-between mb-2.5">
+                                    <span 
+                                        class="inline-flex items-center gap-1 text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full border"
+                                        :class="isUrgent(item.expiresAt) ? 'bg-red-50 text-red-600 border-red-200' : 'bg-amber-50 text-amber-700 border-amber-200/60'"
                                     >
-                                        <i :data-lucide="copiedId === item.id ? 'check' : 'copy'" class="w-4 h-4" :class="copiedId === item.id ? 'text-green-600' : ''"></i>
-                                        <span v-if="copiedId === item.id" class="text-[10px] text-green-600 font-semibold">コピー済</span>
-                                    </button>
-                                    <button 
-                                        @click="deleteText(item.id)" 
-                                        type="button" 
-                                        class="text-slate-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-all"
-                                        title="削除"
-                                    >
-                                        <i data-lucide="trash-2" class="w-4 h-4"></i>
-                                    </button>
+                                        <i data-lucide="timer" class="w-3 h-3"></i>
+                                        {{ formatTimeLeft(item.expiresAt) }}
+                                    </span>
+
+                                    <div class="flex items-center gap-1">
+                                        <button 
+                                            @click="copyText(item.content, item.id)" 
+                                            type="button" 
+                                            class="px-2.5 py-1 rounded-lg text-xs font-medium transition-all flex items-center gap-1"
+                                            :class="copiedId === item.id ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-600'"
+                                        >
+                                            <i :data-lucide="copiedId === item.id ? 'check' : 'copy'" class="w-3.5 h-3.5"></i>
+                                            <span>{{ copiedId === item.id ? '完了' : 'コピー' }}</span>
+                                        </button>
+                                        <button 
+                                            @click="handleConfirmDelete('text', item.id)" 
+                                            type="button" 
+                                            class="px-2 py-1 rounded-lg text-xs font-medium transition-all flex items-center gap-1"
+                                            :class="confirmDeleteKey === 'text-' + item.id ? 'bg-red-600 text-white' : 'text-slate-400 hover:text-red-600 hover:bg-red-50'"
+                                        >
+                                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                            <span v-if="confirmDeleteKey === 'text-' + item.id">削除</span>
+                                        </button>
+                                    </div>
                                 </div>
-                            </div>
 
-                            <div class="text-sm text-slate-800 whitespace-pre-wrap break-words font-normal bg-slate-50/50 p-3 rounded-xl border border-slate-100">
-                                {{ item.content }}
-                            </div>
+                                <div class="text-[15px] leading-relaxed text-slate-900 whitespace-pre-wrap break-words bg-slate-50/80 p-3.5 rounded-xl border border-slate-200/70 select-all">
+                                    {{ item.content }}
+                                </div>
 
-                            <div class="text-right text-[10px] text-slate-400 mt-2">
-                                投稿日時: {{ formatCreatedTime(item.createdAt) }}
+                                <div class="text-right text-[10px] text-slate-400 mt-2">
+                                    {{ formatCreatedTime(item.createdAt) }} 投稿
+                                </div>
                             </div>
                         </div>
                     </div>
 
-                    <div v-else class="text-center py-12 px-4 border border-dashed border-slate-200 rounded-2xl bg-white/50">
-                        <div class="w-12 h-12 mx-auto mb-3 text-slate-300 flex items-center justify-center rounded-full bg-slate-100">
-                            <i data-lucide="file-x-2" class="w-6 h-6"></i>
+                    <div v-else class="text-center py-10 px-4 border border-dashed border-slate-200 rounded-2xl bg-white">
+                        <div class="w-11 h-11 mx-auto mb-2.5 text-slate-300 flex items-center justify-center rounded-full bg-slate-50">
+                            <i data-lucide="file-x-2" class="w-5 h-5"></i>
                         </div>
                         <p class="text-sm font-medium text-slate-500">共有中の文章はありません</p>
-                        <p class="text-xs text-slate-400 mt-1">上のフォームから文章を入力して共有を開始してください。</p>
                     </div>
                 </section>
             </div>
 
             <!-- ===================== 3. Excel共有ページ ===================== -->
-            <div v-if="activeTab === 'excel'" key="excel-tab" class="space-y-6">
-                <!-- Excelアップロードエリア -->
+            <div v-if="activeTab === 'excel'" key="excel-tab" class="space-y-5">
                 <section 
-                    class="border-2 border-dashed rounded-2xl p-4 text-center transition-all duration-200"
-                    :class="isDraggingExcel ? 'border-emerald-500 bg-emerald-50/50 scale-[0.99]' : 'border-slate-300 bg-slate-50'"
+                    class="border-2 border-dashed rounded-2xl p-4 text-center transition-all duration-200 bg-white"
+                    :class="isDraggingExcel ? 'border-emerald-500 bg-emerald-50/50 scale-[0.99]' : 'border-slate-200'"
                     @dragover.prevent="isDraggingExcel = true"
                     @dragleave.prevent="isDraggingExcel = false"
                     @drop.prevent="handleDropExcel"
                 >
-                    <!-- ファイル未選択時 -->
-                    <div v-if="!selectedExcelFile" class="flex flex-col items-center justify-center py-6">
-                        <div class="w-12 h-12 rounded-full bg-emerald-50 flex items-center justify-center text-emerald-600 mb-2">
-                            <i data-lucide="file-spreadsheet" class="w-6 h-6"></i>
+                    <div v-if="!selectedExcelFile" class="flex flex-col items-center justify-center py-4">
+                        <div class="w-11 h-11 rounded-2xl bg-emerald-50 flex items-center justify-center text-emerald-600 mb-2.5">
+                            <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
                         </div>
-                        
-                        <p class="text-xs font-semibold text-slate-700 mb-1">
-                            Excelファイルをドラッグ＆ドロップ
-                        </p>
-                        <p class="text-[11px] text-slate-400 mb-4">
-                            .xlsx / .xls 対応 (5分後に消去)
-                        </p>
+                        <p class="text-xs font-semibold text-slate-700 mb-0.5">Excelファイルをドラッグ＆ドロップ</p>
+                        <p class="text-[11px] text-slate-400 mb-3.5">.xlsx / .xls 対応 (5分後に自動消去)</p>
 
-                        <label class="cursor-pointer bg-emerald-600 hover:bg-emerald-700 active:scale-95 transition-all text-white text-sm font-medium px-4 py-2 rounded-full shadow-sm flex items-center gap-2 inline-flex">
+                        <label class="cursor-pointer bg-emerald-600 hover:bg-emerald-700 active:scale-95 transition-all text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-sm inline-flex items-center gap-2">
                             <i data-lucide="upload" class="w-4 h-4"></i>
-                            <span>Excelファイルを選択</span>
+                            <span>Excelを選択</span>
                             <input type="file" accept=".xlsx, .xls, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel" class="hidden" @change="handleExcelSelect">
                         </label>
                     </div>
 
-                    <!-- 選択後の表示 -->
                     <div v-else class="space-y-3">
-                        <div class="flex items-center justify-between p-3.5 bg-white border border-emerald-200 rounded-xl shadow-sm text-left">
+                        <div class="flex items-center justify-between p-3 bg-emerald-50/50 border border-emerald-200 rounded-xl text-left">
                             <div class="flex items-center gap-3 overflow-hidden">
-                                <div class="w-10 h-10 rounded-lg bg-emerald-100 flex items-center justify-center text-emerald-700 shrink-0">
-                                    <i data-lucide="sheet" class="w-5 h-5"></i>
+                                <div class="w-9 h-9 rounded-lg bg-emerald-100 flex items-center justify-center text-emerald-700 shrink-0">
+                                    <i data-lucide="sheet" class="w-4.5 h-4.5"></i>
                                 </div>
                                 <div class="truncate">
                                     <p class="text-xs font-semibold text-slate-800 truncate">{{ selectedExcelFile.name }}</p>
-                                    <p class="text-[10px] text-slate-400 mt-0.5">{{ formatFileSize(selectedExcelFile.size) }}</p>
+                                    <p class="text-[10px] text-slate-500 mt-0.5">{{ formatFileSize(selectedExcelFile.size) }}</p>
                                 </div>
                             </div>
-                            <button @click="cancelExcelPost" type="button" class="text-slate-400 hover:text-red-500 p-1.5 rounded-lg transition-all ml-2">
+                            <button @click="cancelExcelPost" type="button" class="text-slate-400 hover:text-red-500 p-1.5 rounded-lg ml-2">
                                 <i data-lucide="x" class="w-4 h-4"></i>
                             </button>
                         </div>
 
-                        <p v-if="excelErrorMessage" class="text-xs text-red-500 text-left flex items-start gap-1 font-medium bg-red-50 p-2 rounded-lg border border-red-100">
+                        <p v-if="excelErrorMessage" class="text-xs text-red-600 text-left flex items-start gap-1.5 font-medium bg-red-50 p-2 rounded-lg border border-red-100">
                             <i data-lucide="alert-circle" class="w-4 h-4 shrink-0 mt-0.5"></i>
                             <span>{{ excelErrorMessage }}</span>
                         </p>
@@ -332,22 +438,21 @@
                             @click="uploadExcel" 
                             :disabled="isUploadingExcel"
                             type="button"
-                            class="w-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 active:scale-98 transition-all text-white text-sm font-semibold py-2.5 rounded-xl shadow-md flex items-center justify-center gap-2"
+                            class="w-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 active:scale-[0.98] transition-all text-white text-sm font-semibold py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-2"
                         >
-                            <i data-lucide="share-2" class="w-4 h-4"></i>
-                            <span>{{ isUploadingExcel ? 'アップロード中...' : 'Excel共有を開始する (5分間)' }}</span>
+                            <i :data-lucide="isUploadingExcel ? 'loader-2' : 'share-2'" class="w-4 h-4" :class="{ 'animate-spin': isUploadingExcel }"></i>
+                            <span>{{ isUploadingExcel ? 'アップロード中...' : 'Excelを共有する (5分間)' }}</span>
                         </button>
                     </div>
                 </section>
 
-                <!-- Excel一覧 -->
                 <section>
-                    <div class="flex items-center justify-between mb-3 px-1">
-                        <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                            共有中のExcelファイル ({{ excels.length }})
+                    <div class="flex items-center justify-between mb-2.5 px-1">
+                        <h2 class="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                            共有中のExcel ({{ excels.length }})
                         </h2>
-                        <span class="text-xs text-slate-400 flex items-center gap-1">
-                            <i data-lucide="clock" class="w-3.5 h-3.5"></i> 5分で消滅
+                        <span class="text-[11px] text-slate-400 flex items-center gap-1">
+                            <i data-lucide="clock" class="w-3 h-3"></i> 5分で消滅
                         </span>
                     </div>
 
@@ -355,107 +460,112 @@
                         <div 
                             v-for="item in excels" 
                             :key="item.id" 
-                            class="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm hover:shadow-md transition-all flex flex-col gap-2.5"
+                            class="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm"
                         >
-                            <div class="flex items-center justify-between">
-                                <span class="inline-flex items-center gap-1 text-[11px] font-mono font-medium px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/60">
-                                    <i data-lucide="timer" class="w-3 h-3 text-amber-500"></i>
-                                    残り {{ formatTimeLeft(item.expiresAt) }}
-                                </span>
-
-                                <button 
-                                    @click="deleteExcel(item.id)" 
-                                    type="button" 
-                                    class="text-slate-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-all"
-                                    title="削除"
-                                >
-                                    <i data-lucide="trash-2" class="w-4 h-4"></i>
-                                </button>
+                            <div class="h-1 w-full bg-slate-100">
+                                <div 
+                                    class="h-full transition-all duration-1000"
+                                    :class="isUrgent(item.expiresAt) ? 'bg-red-500' : 'bg-emerald-500'"
+                                    :style="{ width: getProgressPercent(item.expiresAt) + '%' }"
+                                ></div>
                             </div>
 
-                            <div class="flex items-center gap-3 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                                <div class="w-10 h-10 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center shrink-0">
-                                    <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
-                                </div>
-                                <div class="truncate flex-1">
-                                    <p class="text-xs font-medium text-slate-800 truncate" :title="item.fileName">{{ item.fileName }}</p>
-                                    <p class="text-[10px] text-slate-400 mt-0.5">{{ formatFileSize(item.fileSize) }}</p>
-                                </div>
-                                <a 
-                                    :href="item.fileUrl" 
-                                    :download="item.fileName"
-                                    target="_blank"
-                                    class="bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm shrink-0"
-                                >
-                                    <i data-lucide="download" class="w-3.5 h-3.5"></i>
-                                    <span>保存</span>
-                                </a>
-                            </div>
+                            <div class="p-3.5 flex flex-col gap-2.5">
+                                <div class="flex items-center justify-between">
+                                    <span 
+                                        class="inline-flex items-center gap-1 text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full border"
+                                        :class="isUrgent(item.expiresAt) ? 'bg-red-50 text-red-600 border-red-200' : 'bg-amber-50 text-amber-700 border-amber-200/60'"
+                                    >
+                                        <i data-lucide="timer" class="w-3 h-3"></i>
+                                        {{ formatTimeLeft(item.expiresAt) }}
+                                    </span>
 
-                            <div class="text-right text-[10px] text-slate-400">
-                                投稿日時: {{ formatCreatedTime(item.createdAt) }}
+                                    <button 
+                                        @click="handleConfirmDelete('excel', item.id)" 
+                                        type="button" 
+                                        class="px-2 py-1 rounded-lg text-xs font-medium transition-all flex items-center gap-1"
+                                        :class="confirmDeleteKey === 'excel-' + item.id ? 'bg-red-600 text-white' : 'text-slate-400 hover:text-red-600 hover:bg-red-50'"
+                                    >
+                                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                        <span v-if="confirmDeleteKey === 'excel-' + item.id">削除</span>
+                                    </button>
+                                </div>
+
+                                <div class="flex items-center gap-3 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                                    <div class="w-10 h-10 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center shrink-0">
+                                        <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
+                                    </div>
+                                    <div class="truncate flex-1">
+                                        <p class="text-xs font-medium text-slate-800 truncate" :title="item.fileName">{{ item.fileName }}</p>
+                                        <p class="text-[10px] text-slate-400 mt-0.5">{{ formatFileSize(item.fileSize) }}</p>
+                                    </div>
+                                    <a 
+                                        :href="item.fileUrl" 
+                                        :download="item.fileName"
+                                        target="_blank"
+                                        class="bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm shrink-0"
+                                    >
+                                        <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                                        <span>保存</span>
+                                    </a>
+                                </div>
+
+                                <div class="text-right text-[10px] text-slate-400">
+                                    {{ formatCreatedTime(item.createdAt) }} 投稿
+                                </div>
                             </div>
                         </div>
                     </div>
 
-                    <div v-else class="text-center py-12 px-4 border border-dashed border-slate-200 rounded-2xl bg-white/50">
-                        <div class="w-12 h-12 mx-auto mb-3 text-slate-300 flex items-center justify-center rounded-full bg-slate-100">
-                            <i data-lucide="sheet" class="w-6 h-6"></i>
+                    <div v-else class="text-center py-10 px-4 border border-dashed border-slate-200 rounded-2xl bg-white">
+                        <div class="w-11 h-11 mx-auto mb-2.5 text-slate-300 flex items-center justify-center rounded-full bg-slate-50">
+                            <i data-lucide="sheet" class="w-5 h-5"></i>
                         </div>
                         <p class="text-sm font-medium text-slate-500">共有中のExcelはありません</p>
-                        <p class="text-xs text-slate-400 mt-1">Excelファイルをアップロードして5分間手軽に共有できます。</p>
                     </div>
                 </section>
             </div>
 
-            <!-- ===================== 4. PDF共有ページ (新規差し替え) ===================== -->
-            <div v-if="activeTab === 'pdf'" key="pdf-tab" class="space-y-6">
-                <!-- PDFアップロードエリア -->
+            <!-- ===================== 4. PDF共有ページ ===================== -->
+            <div v-if="activeTab === 'pdf'" key="pdf-tab" class="space-y-5">
                 <section 
-                    class="border-2 border-dashed rounded-2xl p-4 text-center transition-all duration-200"
-                    :class="isDraggingPdf ? 'border-rose-500 bg-rose-50/50 scale-[0.99]' : 'border-slate-300 bg-slate-50'"
+                    class="border-2 border-dashed rounded-2xl p-4 text-center transition-all duration-200 bg-white"
+                    :class="isDraggingPdf ? 'border-rose-500 bg-rose-50/50 scale-[0.99]' : 'border-slate-200'"
                     @dragover.prevent="isDraggingPdf = true"
                     @dragleave.prevent="isDraggingPdf = false"
                     @drop.prevent="handleDropPdf"
                 >
-                    <!-- ファイル未選択時 -->
-                    <div v-if="!selectedPdfFile" class="flex flex-col items-center justify-center py-6">
-                        <div class="w-12 h-12 rounded-full bg-rose-50 flex items-center justify-center text-rose-600 mb-2">
-                            <i data-lucide="file-text" class="w-6 h-6"></i>
+                    <div v-if="!selectedPdfFile" class="flex flex-col items-center justify-center py-4">
+                        <div class="w-11 h-11 rounded-2xl bg-rose-50 flex items-center justify-center text-rose-600 mb-2.5">
+                            <i data-lucide="file-text" class="w-5 h-5"></i>
                         </div>
-                        
-                        <p class="text-xs font-semibold text-slate-700 mb-1">
-                            PDFファイルをドラッグ＆ドロップ
-                        </p>
-                        <p class="text-[11px] text-slate-400 mb-4">
-                            .pdf 対応 (5分後に自動消滅)
-                        </p>
+                        <p class="text-xs font-semibold text-slate-700 mb-0.5">PDFファイルをドラッグ＆ドロップ</p>
+                        <p class="text-[11px] text-slate-400 mb-3.5">.pdf 対応 (5分後に自動消去)</p>
 
-                        <label class="cursor-pointer bg-rose-600 hover:bg-rose-700 active:scale-95 transition-all text-white text-sm font-medium px-4 py-2 rounded-full shadow-sm flex items-center gap-2 inline-flex">
+                        <label class="cursor-pointer bg-rose-600 hover:bg-rose-700 active:scale-95 transition-all text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-sm inline-flex items-center gap-2">
                             <i data-lucide="upload" class="w-4 h-4"></i>
-                            <span>PDFファイルを選択</span>
+                            <span>PDFを選択</span>
                             <input type="file" accept=".pdf, application/pdf" class="hidden" @change="handlePdfSelect">
                         </label>
                     </div>
 
-                    <!-- 選択後の表示 -->
                     <div v-else class="space-y-3">
-                        <div class="flex items-center justify-between p-3.5 bg-white border border-rose-200 rounded-xl shadow-sm text-left">
+                        <div class="flex items-center justify-between p-3 bg-rose-50/50 border border-rose-200 rounded-xl text-left">
                             <div class="flex items-center gap-3 overflow-hidden">
-                                <div class="w-10 h-10 rounded-lg bg-rose-100 flex items-center justify-center text-rose-700 shrink-0">
-                                    <i data-lucide="file-text" class="w-5 h-5"></i>
+                                <div class="w-9 h-9 rounded-lg bg-rose-100 flex items-center justify-center text-rose-700 shrink-0">
+                                    <i data-lucide="file-text" class="w-4.5 h-4.5"></i>
                                 </div>
                                 <div class="truncate">
                                     <p class="text-xs font-semibold text-slate-800 truncate">{{ selectedPdfFile.name }}</p>
-                                    <p class="text-[10px] text-slate-400 mt-0.5">{{ formatFileSize(selectedPdfFile.size) }}</p>
+                                    <p class="text-[10px] text-slate-500 mt-0.5">{{ formatFileSize(selectedPdfFile.size) }}</p>
                                 </div>
                             </div>
-                            <button @click="cancelPdfPost" type="button" class="text-slate-400 hover:text-red-500 p-1.5 rounded-lg transition-all ml-2">
+                            <button @click="cancelPdfPost" type="button" class="text-slate-400 hover:text-red-500 p-1.5 rounded-lg ml-2">
                                 <i data-lucide="x" class="w-4 h-4"></i>
                             </button>
                         </div>
 
-                        <p v-if="pdfErrorMessage" class="text-xs text-red-500 text-left flex items-start gap-1 font-medium bg-red-50 p-2 rounded-lg border border-red-100">
+                        <p v-if="pdfErrorMessage" class="text-xs text-red-600 text-left flex items-start gap-1.5 font-medium bg-red-50 p-2 rounded-lg border border-red-100">
                             <i data-lucide="alert-circle" class="w-4 h-4 shrink-0 mt-0.5"></i>
                             <span>{{ pdfErrorMessage }}</span>
                         </p>
@@ -464,22 +574,21 @@
                             @click="uploadPdf" 
                             :disabled="isUploadingPdf"
                             type="button"
-                            class="w-full bg-rose-600 hover:bg-rose-700 disabled:bg-rose-300 active:scale-98 transition-all text-white text-sm font-semibold py-2.5 rounded-xl shadow-md flex items-center justify-center gap-2"
+                            class="w-full bg-rose-600 hover:bg-rose-700 disabled:bg-rose-300 active:scale-[0.98] transition-all text-white text-sm font-semibold py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-2"
                         >
-                            <i data-lucide="share-2" class="w-4 h-4"></i>
-                            <span>{{ isUploadingPdf ? 'アップロード中...' : 'PDF共有を開始する (5分間)' }}</span>
+                            <i :data-lucide="isUploadingPdf ? 'loader-2' : 'share-2'" class="w-4 h-4" :class="{ 'animate-spin': isUploadingPdf }"></i>
+                            <span>{{ isUploadingPdf ? 'アップロード中...' : 'PDFを共有する (5分間)' }}</span>
                         </button>
                     </div>
                 </section>
 
-                <!-- PDF一覧 -->
                 <section>
-                    <div class="flex items-center justify-between mb-3 px-1">
-                        <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                            共有中のPDFファイル ({{ pdfs.length }})
+                    <div class="flex items-center justify-between mb-2.5 px-1">
+                        <h2 class="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                            共有中のPDF ({{ pdfs.length }})
                         </h2>
-                        <span class="text-xs text-slate-400 flex items-center gap-1">
-                            <i data-lucide="clock" class="w-3.5 h-3.5"></i> 5分で消滅
+                        <span class="text-[11px] text-slate-400 flex items-center gap-1">
+                            <i data-lucide="clock" class="w-3 h-3"></i> 5分で消滅
                         </span>
                     </div>
 
@@ -487,151 +596,141 @@
                         <div 
                             v-for="item in pdfs" 
                             :key="item.id" 
-                            class="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm hover:shadow-md transition-all flex flex-col gap-2.5"
+                            class="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-sm"
                         >
-                            <!-- 上部：タイマー & 削除 -->
-                            <div class="flex items-center justify-between">
-                                <span class="inline-flex items-center gap-1 text-[11px] font-mono font-medium px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/60">
-                                    <i data-lucide="timer" class="w-3 h-3 text-amber-500"></i>
-                                    残り {{ formatTimeLeft(item.expiresAt) }}
-                                </span>
-
-                                <button 
-                                    @click="deletePdf(item.id)" 
-                                    type="button" 
-                                    class="text-slate-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-all"
-                                    title="削除"
-                                >
-                                    <i data-lucide="trash-2" class="w-4 h-4"></i>
-                                </button>
+                            <div class="h-1 w-full bg-slate-100">
+                                <div 
+                                    class="h-full transition-all duration-1000"
+                                    :class="isUrgent(item.expiresAt) ? 'bg-red-500' : 'bg-rose-500'"
+                                    :style="{ width: getProgressPercent(item.expiresAt) + '%' }"
+                                ></div>
                             </div>
 
-                            <!-- 中部：ファイル情報と操作 -->
-                            <div class="flex items-center gap-3 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                                <div class="w-10 h-10 rounded-lg bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0">
-                                    <i data-lucide="file-text" class="w-5 h-5"></i>
-                                </div>
-                                <div class="truncate flex-1">
-                                    <p class="text-xs font-medium text-slate-800 truncate" :title="item.fileName">{{ item.fileName }}</p>
-                                    <p class="text-[10px] text-slate-400 mt-0.5">{{ formatFileSize(item.fileSize) }}</p>
-                                </div>
-                                <div class="flex items-center gap-1.5 shrink-0">
-                                    <!-- プレビューボタン -->
-                                    <a 
-                                        :href="item.fileUrl" 
-                                        target="_blank" 
-                                        rel="noopener noreferrer"
-                                        class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-all"
-                                        title="別タブで開く"
+                            <div class="p-3.5 flex flex-col gap-2.5">
+                                <div class="flex items-center justify-between">
+                                    <span 
+                                        class="inline-flex items-center gap-1 text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-full border"
+                                        :class="isUrgent(item.expiresAt) ? 'bg-red-50 text-red-600 border-red-200' : 'bg-amber-50 text-amber-700 border-amber-200/60'"
                                     >
-                                        <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
-                                        <span>開く</span>
-                                    </a>
-                                    <!-- ダウンロードボタン -->
-                                    <a 
-                                        :href="item.fileUrl" 
-                                        :download="item.fileName"
-                                        target="_blank"
-                                        class="bg-rose-600 hover:bg-rose-700 active:scale-95 text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all shadow-sm"
-                                        title="ダウンロード"
-                                    >
-                                        <i data-lucide="download" class="w-3.5 h-3.5"></i>
-                                        <span>保存</span>
-                                    </a>
-                                </div>
-                            </div>
+                                        <i data-lucide="timer" class="w-3 h-3"></i>
+                                        {{ formatTimeLeft(item.expiresAt) }}
+                                    </span>
 
-                            <!-- 下部：投稿時間 -->
-                            <div class="text-right text-[10px] text-slate-400">
-                                投稿日時: {{ formatCreatedTime(item.createdAt) }}
+                                    <button 
+                                        @click="handleConfirmDelete('pdf', item.id)" 
+                                        type="button" 
+                                        class="px-2 py-1 rounded-lg text-xs font-medium transition-all flex items-center gap-1"
+                                        :class="confirmDeleteKey === 'pdf-' + item.id ? 'bg-red-600 text-white' : 'text-slate-400 hover:text-red-600 hover:bg-red-50'"
+                                    >
+                                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                        <span v-if="confirmDeleteKey === 'pdf-' + item.id">削除</span>
+                                    </button>
+                                </div>
+
+                                <div class="flex items-center gap-3 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                                    <div class="w-10 h-10 rounded-lg bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0">
+                                        <i data-lucide="file-text" class="w-5 h-5"></i>
+                                    </div>
+                                    <div class="truncate flex-1">
+                                        <p class="text-xs font-medium text-slate-800 truncate" :title="item.fileName">{{ item.fileName }}</p>
+                                        <p class="text-[10px] text-slate-400 mt-0.5">{{ formatFileSize(item.fileSize) }}</p>
+                                    </div>
+                                    <div class="flex items-center gap-1.5 shrink-0">
+                                        <a 
+                                            :href="item.fileUrl" 
+                                            target="_blank" 
+                                            rel="noopener noreferrer"
+                                            class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-all"
+                                        >
+                                            <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+                                            <span>開く</span>
+                                        </a>
+                                        <a 
+                                            :href="item.fileUrl" 
+                                            :download="item.fileName"
+                                            target="_blank"
+                                            class="bg-rose-600 hover:bg-rose-700 active:scale-95 text-white px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all shadow-sm"
+                                        >
+                                            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                                            <span>保存</span>
+                                        </a>
+                                    </div>
+                                </div>
+
+                                <div class="text-right text-[10px] text-slate-400">
+                                    {{ formatCreatedTime(item.createdAt) }} 投稿
+                                </div>
                             </div>
                         </div>
                     </div>
 
-                    <div v-else class="text-center py-12 px-4 border border-dashed border-slate-200 rounded-2xl bg-white/50">
-                        <div class="w-12 h-12 mx-auto mb-3 text-slate-300 flex items-center justify-center rounded-full bg-slate-100">
-                            <i data-lucide="file-text" class="w-6 h-6"></i>
+                    <div v-else class="text-center py-10 px-4 border border-dashed border-slate-200 rounded-2xl bg-white">
+                        <div class="w-11 h-11 mx-auto mb-2.5 text-slate-300 flex items-center justify-center rounded-full bg-slate-50">
+                            <i data-lucide="file-text" class="w-5 h-5"></i>
                         </div>
                         <p class="text-sm font-medium text-slate-500">共有中のPDFはありません</p>
-                        <p class="text-xs text-slate-400 mt-1">PDFファイルをアップロードして5分間手軽に共有・閲覧できます。</p>
                     </div>
                 </section>
             </div>
 
         </main>
 
-        <!-- 下部固定ボトムナビゲーション (4ページ切り替え ＋ バッジ付き) -->
-        <nav class="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white/90 backdrop-blur-lg border-t border-slate-200 px-3 py-2 flex justify-around items-center z-40">
-            <!-- 写真タブ -->
+        <!-- 下部固定ボトムナビゲーション -->
+        <nav class="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white/95 backdrop-blur-lg border-t border-slate-200 px-3 pt-2 pb-safe flex justify-around items-center z-40">
             <button 
                 @click="switchTab('photo')" 
                 type="button" 
-                class="flex flex-col items-center gap-1 py-1 px-3 rounded-xl transition-all relative"
+                class="flex flex-col items-center gap-1 py-1 px-4 rounded-xl transition-all"
                 :class="activeTab === 'photo' ? 'text-blue-600 font-semibold' : 'text-slate-400 hover:text-slate-600'"
             >
                 <div class="relative">
                     <i data-lucide="image" class="w-5 h-5"></i>
-                    <span 
-                        v-if="photos.length > 0" 
-                        class="absolute -top-1.5 -right-2.5 bg-blue-600 text-white text-[9px] font-bold px-1.5 py-0.2 rounded-full min-w-[16px] h-4 flex items-center justify-center shadow-sm animate-badge"
-                    >
+                    <span v-if="photos.length > 0" class="absolute -top-1.5 -right-2.5 bg-blue-600 text-white text-[9px] font-bold px-1.5 rounded-full min-w-[16px] h-4 flex items-center justify-center shadow-sm animate-badge">
                         {{ photos.length }}
                     </span>
                 </div>
                 <span class="text-[11px]">画像</span>
             </button>
 
-            <!-- 文章タブ -->
             <button 
                 @click="switchTab('text')" 
                 type="button" 
-                class="flex flex-col items-center gap-1 py-1 px-3 rounded-xl transition-all relative"
+                class="flex flex-col items-center gap-1 py-1 px-4 rounded-xl transition-all"
                 :class="activeTab === 'text' ? 'text-blue-600 font-semibold' : 'text-slate-400 hover:text-slate-600'"
             >
                 <div class="relative">
                     <i data-lucide="file-text" class="w-5 h-5"></i>
-                    <span 
-                        v-if="texts.length > 0" 
-                        class="absolute -top-1.5 -right-2.5 bg-blue-600 text-white text-[9px] font-bold px-1.5 py-0.2 rounded-full min-w-[16px] h-4 flex items-center justify-center shadow-sm animate-badge"
-                    >
+                    <span v-if="texts.length > 0" class="absolute -top-1.5 -right-2.5 bg-blue-600 text-white text-[9px] font-bold px-1.5 rounded-full min-w-[16px] h-4 flex items-center justify-center shadow-sm animate-badge">
                         {{ texts.length }}
                     </span>
                 </div>
                 <span class="text-[11px]">文章</span>
             </button>
 
-            <!-- Excelタブ -->
             <button 
                 @click="switchTab('excel')" 
                 type="button" 
-                class="flex flex-col items-center gap-1 py-1 px-3 rounded-xl transition-all relative"
+                class="flex flex-col items-center gap-1 py-1 px-4 rounded-xl transition-all"
                 :class="activeTab === 'excel' ? 'text-emerald-600 font-semibold' : 'text-slate-400 hover:text-slate-600'"
             >
                 <div class="relative">
                     <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
-                    <span 
-                        v-if="excels.length > 0" 
-                        class="absolute -top-1.5 -right-2.5 bg-emerald-600 text-white text-[9px] font-bold px-1.5 py-0.2 rounded-full min-w-[16px] h-4 flex items-center justify-center shadow-sm animate-badge"
-                    >
+                    <span v-if="excels.length > 0" class="absolute -top-1.5 -right-2.5 bg-emerald-600 text-white text-[9px] font-bold px-1.5 rounded-full min-w-[16px] h-4 flex items-center justify-center shadow-sm animate-badge">
                         {{ excels.length }}
                     </span>
                 </div>
                 <span class="text-[11px]">Excel</span>
             </button>
 
-            <!-- PDFタブ (差し替え) -->
             <button 
                 @click="switchTab('pdf')" 
                 type="button" 
-                class="flex flex-col items-center gap-1 py-1 px-3 rounded-xl transition-all relative"
+                class="flex flex-col items-center gap-1 py-1 px-4 rounded-xl transition-all"
                 :class="activeTab === 'pdf' ? 'text-rose-600 font-semibold' : 'text-slate-400 hover:text-slate-600'"
             >
                 <div class="relative">
                     <i data-lucide="file-text" class="w-5 h-5"></i>
-                    <span 
-                        v-if="pdfs.length > 0" 
-                        class="absolute -top-1.5 -right-2.5 bg-rose-600 text-white text-[9px] font-bold px-1.5 py-0.2 rounded-full min-w-[16px] h-4 flex items-center justify-center shadow-sm animate-badge"
-                    >
+                    <span v-if="pdfs.length > 0" class="absolute -top-1.5 -right-2.5 bg-rose-600 text-white text-[9px] font-bold px-1.5 rounded-full min-w-[16px] h-4 flex items-center justify-center shadow-sm animate-badge">
                         {{ pdfs.length }}
                     </span>
                 </div>
@@ -641,11 +740,8 @@
 
     </div>
 
-    <!-- JavaScript ロジック -->
     <script>
         window.addEventListener('DOMContentLoaded', () => {
-            
-            // Supabase設定
             const SUPABASE_URL = 'https://evaplahjmzuawheacgax.supabase.co';
             const SUPABASE_ANON_KEY = 'sb_publishable_kQYEOjhNUsO9ITV04XYkbg_jzA42Lqr';
 
@@ -665,7 +761,25 @@
 
             createApp({
                 setup() {
-                    const activeTab = ref('photo'); // 'photo' | 'text' | 'excel' | 'pdf'
+                    const activeTab = ref('photo');
+                    const now = ref(Date.now());
+                    const isRefreshing = ref(false);
+                    const lastSyncedAt = ref(null);
+                    const lightboxSrc = ref(null);
+                    const confirmDeleteKey = ref(null);
+                    let confirmDeleteTimer = null;
+
+                    // トースト通知
+                    const toast = ref({ show: false, message: '', type: 'success' });
+                    let toastTimer = null;
+                    const showToast = (message, type = 'success') => {
+                        toast.value = { show: true, message, type };
+                        refreshIcons();
+                        if (toastTimer) clearTimeout(toastTimer);
+                        toastTimer = setTimeout(() => {
+                            toast.value.show = false;
+                        }, 2200);
+                    };
 
                     // 画像用 State
                     const photos = ref([]);
@@ -681,6 +795,11 @@
                     const textErrorMessage = ref('');
                     const isUploadingText = ref(false);
                     const copiedId = ref(null);
+                    const isTextExpanded = ref(false);
+                    const toggleTextExpand = () => {
+                        isTextExpanded.value = !isTextExpanded.value;
+                        refreshIcons();
+                    };
 
                     // Excel用 State
                     const excels = ref([]);
@@ -697,29 +816,25 @@
                     const isDraggingPdf = ref(false);
 
                     const configError = ref(!isConfigValid);
-                    const EXPIRATION_TIME_MS = 5 * 60 * 1000; // 5分
+                    const EXPIRATION_TIME_MS = 5 * 60 * 1000;
                     let timerInterval = null;
-                    let photoChannel = null;
-                    let textChannel = null;
-                    let excelChannel = null;
-                    let pdfChannel = null;
+                    let channels = [];
 
                     const headerIcon = computed(() => {
-                        switch (activeTab.value) {
-                            case 'photo': return 'camera';
-                            case 'text': return 'file-text';
-                            case 'excel': return 'file-spreadsheet';
-                            case 'pdf': return 'file-text';
-                            default: return 'camera';
-                        }
+                        const map = { photo: 'camera', text: 'file-text', excel: 'file-spreadsheet', pdf: 'file-text' };
+                        return map[activeTab.value] || 'camera';
                     });
 
                     const headerIconColor = computed(() => {
-                        switch (activeTab.value) {
-                            case 'excel': return 'text-emerald-600';
-                            case 'pdf': return 'text-rose-600';
-                            default: return 'text-blue-600';
-                        }
+                        if (activeTab.value === 'excel') return 'text-emerald-600';
+                        if (activeTab.value === 'pdf') return 'text-rose-600';
+                        return 'text-blue-600';
+                    });
+
+                    const headerIconBg = computed(() => {
+                        if (activeTab.value === 'excel') return 'bg-emerald-50';
+                        if (activeTab.value === 'pdf') return 'bg-rose-50';
+                        return 'bg-blue-50';
                     });
 
                     const refreshIcons = () => {
@@ -732,20 +847,104 @@
 
                     const switchTab = (tab) => {
                         activeTab.value = tab;
+                        confirmDeleteKey.value = null;
                         refreshIcons();
+                    };
+
+                    // 2段階削除確認
+                    const handleConfirmDelete = (type, id) => {
+                        const key = `${type}-${id}`;
+                        if (confirmDeleteKey.value === key) {
+                            confirmDeleteKey.value = null;
+                            if (type === 'photo') deletePhoto(id);
+                            else if (type === 'text') deleteText(id);
+                            else if (type === 'excel') deleteExcel(id);
+                            else if (type === 'pdf') deletePdf(id);
+                        } else {
+                            confirmDeleteKey.value = key;
+                            if (confirmDeleteTimer) clearTimeout(confirmDeleteTimer);
+                            confirmDeleteTimer = setTimeout(() => {
+                                if (confirmDeleteKey.value === key) confirmDeleteKey.value = null;
+                            }, 3000);
+                        }
+                    };
+
+                    // ===================== 全データ同期＆Realtime再接続 =====================
+                    const unsubscribeRealtime = () => {
+                        if (!supabase) return;
+                        channels.forEach(ch => supabase.removeChannel(ch));
+                        channels = [];
+                    };
+
+                    const subscribeRealtime = () => {
+                        if (!supabase) return;
+                        unsubscribeRealtime();
+                        try {
+                            const tables = [
+                                { name: 'photos', fn: fetchPhotos },
+                                { name: 'texts', fn: fetchTexts },
+                                { name: 'excels', fn: fetchExcels },
+                                { name: 'pdfs', fn: fetchPdfs }
+                            ];
+                            tables.forEach(({ name, fn }) => {
+                                const ch = supabase
+                                    .channel(`public:${name}:${Date.now()}`)
+                                    .on('postgres_changes', { event: '*', schema: 'public', table: name }, () => fn())
+                                    .subscribe();
+                                channels.push(ch);
+                            });
+                        } catch (err) {
+                            console.warn('Realtime subscription error:', err);
+                        }
+                    };
+
+                    const refreshAll = async (isManual = false) => {
+                        if (!supabase || isRefreshing.value) return;
+                        isRefreshing.value = true;
+                        try {
+                            await Promise.all([
+                                fetchPhotos(),
+                                fetchTexts(),
+                                fetchExcels(),
+                                fetchPdfs()
+                            ]);
+                            lastSyncedAt.value = Date.now();
+                            if (isManual) {
+                                subscribeRealtime();
+                                showToast('最新の状態に更新しました');
+                            }
+                        } catch (err) {
+                            if (isManual) showToast('更新に失敗しました', 'error');
+                        } finally {
+                            isRefreshing.value = false;
+                            refreshIcons();
+                        }
+                    };
+
+                    // バックグラウンド復帰時・オンライン復帰時に自動同期
+                    const handleVisibilityChange = () => {
+                        if (document.visibilityState === 'visible') {
+                            now.value = Date.now();
+                            refreshAll(false);
+                            subscribeRealtime();
+                        }
+                    };
+
+                    const handleOnline = () => {
+                        refreshAll(false);
+                        subscribeRealtime();
+                        showToast('オンラインに復帰しました');
                     };
 
                     // ===================== 写真関連処理 =====================
                     const fetchPhotos = async () => {
                         if (!supabase) return;
                         try {
-                            const nowIso = new Date().toISOString();
                             const { data, error } = await supabase
                                 .from('photos')
                                 .select('*')
-                                .gt('expires_at', nowIso)
+                                .gt('expires_at', new Date().toISOString())
                                 .order('created_at', { ascending: false });
-
                             if (error) throw error;
                             if (data) {
                                 photos.value = data.map(item => ({
@@ -763,55 +962,33 @@
                     };
 
                     const uploadPhoto = async () => {
-                        if (!selectedFile.value) {
-                            imageErrorMessage.value = '写真を選択してください。';
-                            return;
-                        }
-                        if (!supabase) {
-                            imageErrorMessage.value = 'Supabaseの設定キーが未設定です。';
-                            return;
-                        }
-
+                        if (!selectedFile.value || !supabase) return;
                         isUploadingImage.value = true;
                         imageErrorMessage.value = '';
-
                         try {
                             const file = selectedFile.value;
-                            let fileExt = 'jpg';
-                            if (file.type && file.type.includes('/')) {
-                                fileExt = file.type.split('/')[1].replace('jpeg', 'jpg');
-                            }
-
-                            const randomStr = Math.random().toString(36).substring(2, 9);
-                            const fileName = `hd_${Date.now()}_${randomStr}.${fileExt}`;
+                            const fileExt = file.type?.includes('/') ? file.type.split('/')[1].replace('jpeg', 'jpg') : 'jpg';
+                            const fileName = `hd_${Date.now()}_${Math.random().toString(36).substring(2, 9)}.${fileExt}`;
 
                             const { error: storageError } = await supabase.storage
                                 .from('photos')
                                 .upload(fileName, file, { cacheControl: '3600', upsert: false });
-
                             if (storageError) throw new Error(`【Storageエラー】${storageError.message}`);
 
-                            const { data: publicUrlData } = supabase.storage
-                                .from('photos')
-                                .getPublicUrl(fileName);
+                            const { data: publicUrlData } = supabase.storage.from('photos').getPublicUrl(fileName);
+                            const expiresAtIso = new Date(Date.now() + EXPIRATION_TIME_MS).toISOString();
 
-                            const now = Date.now();
-                            const expiresAtIso = new Date(now + EXPIRATION_TIME_MS).toISOString();
-
-                            const { error: dbError } = await supabase
-                                .from('photos')
-                                .insert([{
-                                    image_url: publicUrlData.publicUrl,
-                                    caption: null,
-                                    expires_at: expiresAtIso
-                                }]);
-
+                            const { error: dbError } = await supabase.from('photos').insert([{
+                                image_url: publicUrlData.publicUrl,
+                                caption: null,
+                                expires_at: expiresAtIso
+                            }]);
                             if (dbError) throw new Error(`【DBエラー】${dbError.message}`);
 
                             cancelImagePost();
                             await fetchPhotos();
+                            showToast('写真を共有しました');
                         } catch (err) {
-                            console.error('Upload Photo Error:', err);
                             imageErrorMessage.value = err.message || 'アップロードに失敗しました。';
                         } finally {
                             isUploadingImage.value = false;
@@ -820,12 +997,10 @@
 
                     const deletePhoto = async (id) => {
                         if (!supabase) return;
-                        try {
-                            const { error } = await supabase.from('photos').delete().eq('id', id);
-                            if (error) throw error;
+                        const { error } = await supabase.from('photos').delete().eq('id', id);
+                        if (!error) {
                             await fetchPhotos();
-                        } catch (err) {
-                            console.error('Delete Photo Error:', err);
+                            showToast('写真を削除しました');
                         }
                     };
 
@@ -839,12 +1014,10 @@
                     const processImageFile = (file) => {
                         imageErrorMessage.value = '';
                         if (!file) return;
-
                         if (!file.type.startsWith('image/')) {
                             imageErrorMessage.value = '画像ファイル（PNG, JPG等）を選択してください。';
                             return;
                         }
-
                         selectedFile.value = file;
                         const reader = new FileReader();
                         reader.onload = (e) => {
@@ -854,28 +1027,21 @@
                         reader.readAsDataURL(file);
                     };
 
-                    const handleFileSelect = (event) => {
-                        const file = event.target.files && event.target.files[0];
-                        processImageFile(file);
-                    };
-
-                    const handleDrop = (event) => {
+                    const handleFileSelect = (e) => processImageFile(e.target.files?.[0]);
+                    const handleDrop = (e) => {
                         isDragging.value = false;
-                        const file = event.dataTransfer.files && event.dataTransfer.files[0];
-                        processImageFile(file);
+                        processImageFile(e.dataTransfer.files?.[0]);
                     };
 
                     // ===================== 文章関連処理 =====================
                     const fetchTexts = async () => {
                         if (!supabase) return;
                         try {
-                            const nowIso = new Date().toISOString();
                             const { data, error } = await supabase
                                 .from('texts')
                                 .select('*')
-                                .gt('expires_at', nowIso)
+                                .gt('expires_at', new Date().toISOString())
                                 .order('created_at', { ascending: false });
-
                             if (error) throw error;
                             if (data) {
                                 texts.value = data.map(item => ({
@@ -892,36 +1058,34 @@
                         }
                     };
 
-                    const submitText = async () => {
-                        if (!textContent.value.trim()) {
-                            textErrorMessage.value = 'テキストを入力してください。';
-                            return;
+                    const pasteFromClipboard = async () => {
+                        try {
+                            const clipText = await navigator.clipboard.readText();
+                            if (clipText) {
+                                textContent.value = clipText;
+                                showToast('クリップボードから貼り付けました');
+                            }
+                        } catch (err) {
+                            showToast('貼り付け権限がありません', 'error');
                         }
-                        if (!supabase) {
-                            textErrorMessage.value = 'Supabaseの設定キーが未設定です。';
-                            return;
-                        }
+                    };
 
+                    const submitText = async () => {
+                        if (!textContent.value.trim() || !supabase || isUploadingText.value) return;
                         isUploadingText.value = true;
                         textErrorMessage.value = '';
-
                         try {
-                            const now = Date.now();
-                            const expiresAtIso = new Date(now + EXPIRATION_TIME_MS).toISOString();
-
-                            const { error: dbError } = await supabase
-                                .from('texts')
-                                .insert([{
-                                    content: textContent.value.trim(),
-                                    expires_at: expiresAtIso
-                                }]);
-
+                            const expiresAtIso = new Date(Date.now() + EXPIRATION_TIME_MS).toISOString();
+                            const { error: dbError } = await supabase.from('texts').insert([{
+                                content: textContent.value.trim(),
+                                expires_at: expiresAtIso
+                            }]);
                             if (dbError) throw new Error(`【DBエラー】${dbError.message}`);
 
                             textContent.value = '';
                             await fetchTexts();
+                            showToast('文章を共有しました');
                         } catch (err) {
-                            console.error('Submit Text Error:', err);
                             textErrorMessage.value = err.message || '送信に失敗しました。';
                         } finally {
                             isUploadingText.value = false;
@@ -930,12 +1094,10 @@
 
                     const deleteText = async (id) => {
                         if (!supabase) return;
-                        try {
-                            const { error } = await supabase.from('texts').delete().eq('id', id);
-                            if (error) throw error;
+                        const { error } = await supabase.from('texts').delete().eq('id', id);
+                        if (!error) {
                             await fetchTexts();
-                        } catch (err) {
-                            console.error('Delete Text Error:', err);
+                            showToast('文章を削除しました');
                         }
                     };
 
@@ -943,13 +1105,13 @@
                         try {
                             await navigator.clipboard.writeText(text);
                             copiedId.value = id;
-                            refreshIcons();
+                            showToast('コピーしました');
                             setTimeout(() => {
                                 if (copiedId.value === id) copiedId.value = null;
                                 refreshIcons();
                             }, 2000);
                         } catch (err) {
-                            console.error('Clipboard copy failed:', err);
+                            showToast('コピーに失敗しました', 'error');
                         }
                     };
 
@@ -957,13 +1119,11 @@
                     const fetchExcels = async () => {
                         if (!supabase) return;
                         try {
-                            const nowIso = new Date().toISOString();
                             const { data, error } = await supabase
                                 .from('excels')
                                 .select('*')
-                                .gt('expires_at', nowIso)
+                                .gt('expires_at', new Date().toISOString())
                                 .order('created_at', { ascending: false });
-
                             if (error) throw error;
                             if (data) {
                                 excels.value = data.map(item => ({
@@ -982,35 +1142,23 @@
                         }
                     };
 
-                    const isExcelFile = (file) => {
-                        const name = file.name.toLowerCase();
-                        return name.endsWith('.xlsx') || name.endsWith('.xls');
-                    };
-
                     const processExcelFile = (file) => {
                         excelErrorMessage.value = '';
                         if (!file) return;
-
-                        if (!isExcelFile(file)) {
+                        const name = file.name.toLowerCase();
+                        if (!name.endsWith('.xlsx') && !name.endsWith('.xls')) {
                             excelErrorMessage.value = 'Excelファイル（.xlsx または .xls）を選択してください。';
                             return;
                         }
-
                         selectedExcelFile.value = file;
                         refreshIcons();
                     };
 
-                    const handleExcelSelect = (event) => {
-                        const file = event.target.files && event.target.files[0];
-                        processExcelFile(file);
-                    };
-
-                    const handleDropExcel = (event) => {
+                    const handleExcelSelect = (e) => processExcelFile(e.target.files?.[0]);
+                    const handleDropExcel = (e) => {
                         isDraggingExcel.value = false;
-                        const file = event.dataTransfer.files && event.dataTransfer.files[0];
-                        processExcelFile(file);
+                        processExcelFile(e.dataTransfer.files?.[0]);
                     };
-
                     const cancelExcelPost = () => {
                         selectedExcelFile.value = null;
                         excelErrorMessage.value = '';
@@ -1018,52 +1166,34 @@
                     };
 
                     const uploadExcel = async () => {
-                        if (!selectedExcelFile.value) {
-                            excelErrorMessage.value = 'Excelファイルを選択してください。';
-                            return;
-                        }
-                        if (!supabase) {
-                            excelErrorMessage.value = 'Supabaseの設定キーが未設定です。';
-                            return;
-                        }
-
+                        if (!selectedExcelFile.value || !supabase) return;
                         isUploadingExcel.value = true;
                         excelErrorMessage.value = '';
-
                         try {
                             const file = selectedExcelFile.value;
                             const fileExt = file.name.split('.').pop();
-                            const randomStr = Math.random().toString(36).substring(2, 9);
-                            const storageFileName = `excel_${Date.now()}_${randomStr}.${fileExt}`;
+                            const storageFileName = `excel_${Date.now()}_${Math.random().toString(36).substring(2, 9)}.${fileExt}`;
 
                             const { error: storageError } = await supabase.storage
                                 .from('excels')
                                 .upload(storageFileName, file, { cacheControl: '3600', upsert: false });
-
                             if (storageError) throw new Error(`【Storageエラー】${storageError.message}`);
 
-                            const { data: publicUrlData } = supabase.storage
-                                .from('excels')
-                                .getPublicUrl(storageFileName);
+                            const { data: publicUrlData } = supabase.storage.from('excels').getPublicUrl(storageFileName);
+                            const expiresAtIso = new Date(Date.now() + EXPIRATION_TIME_MS).toISOString();
 
-                            const now = Date.now();
-                            const expiresAtIso = new Date(now + EXPIRATION_TIME_MS).toISOString();
-
-                            const { error: dbError } = await supabase
-                                .from('excels')
-                                .insert([{
-                                    file_name: file.name,
-                                    file_url: publicUrlData.publicUrl,
-                                    file_size: file.size,
-                                    expires_at: expiresAtIso
-                                }]);
-
+                            const { error: dbError } = await supabase.from('excels').insert([{
+                                file_name: file.name,
+                                file_url: publicUrlData.publicUrl,
+                                file_size: file.size,
+                                expires_at: expiresAtIso
+                            }]);
                             if (dbError) throw new Error(`【DBエラー】${dbError.message}`);
 
                             cancelExcelPost();
                             await fetchExcels();
+                            showToast('Excelを共有しました');
                         } catch (err) {
-                            console.error('Upload Excel Error:', err);
                             excelErrorMessage.value = err.message || 'アップロードに失敗しました。';
                         } finally {
                             isUploadingExcel.value = false;
@@ -1072,26 +1202,22 @@
 
                     const deleteExcel = async (id) => {
                         if (!supabase) return;
-                        try {
-                            const { error } = await supabase.from('excels').delete().eq('id', id);
-                            if (error) throw error;
+                        const { error } = await supabase.from('excels').delete().eq('id', id);
+                        if (!error) {
                             await fetchExcels();
-                        } catch (err) {
-                            console.error('Delete Excel Error:', err);
+                            showToast('Excelを削除しました');
                         }
                     };
 
-                    // ===================== PDF関連処理 (新規追加) =====================
+                    // ===================== PDF関連処理 =====================
                     const fetchPdfs = async () => {
                         if (!supabase) return;
                         try {
-                            const nowIso = new Date().toISOString();
                             const { data, error } = await supabase
                                 .from('pdfs')
                                 .select('*')
-                                .gt('expires_at', nowIso)
+                                .gt('expires_at', new Date().toISOString())
                                 .order('created_at', { ascending: false });
-
                             if (error) throw error;
                             if (data) {
                                 pdfs.value = data.map(item => ({
@@ -1110,35 +1236,22 @@
                         }
                     };
 
-                    const isPdfFile = (file) => {
-                        const name = file.name.toLowerCase();
-                        return name.endsWith('.pdf') || file.type === 'application/pdf';
-                    };
-
                     const processPdfFile = (file) => {
                         pdfErrorMessage.value = '';
                         if (!file) return;
-
-                        if (!isPdfFile(file)) {
+                        if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
                             pdfErrorMessage.value = 'PDFファイル（.pdf）を選択してください。';
                             return;
                         }
-
                         selectedPdfFile.value = file;
                         refreshIcons();
                     };
 
-                    const handlePdfSelect = (event) => {
-                        const file = event.target.files && event.target.files[0];
-                        processPdfFile(file);
-                    };
-
-                    const handleDropPdf = (event) => {
+                    const handlePdfSelect = (e) => processPdfFile(e.target.files?.[0]);
+                    const handleDropPdf = (e) => {
                         isDraggingPdf.value = false;
-                        const file = event.dataTransfer.files && event.dataTransfer.files[0];
-                        processPdfFile(file);
+                        processPdfFile(e.dataTransfer.files?.[0]);
                     };
-
                     const cancelPdfPost = () => {
                         selectedPdfFile.value = null;
                         pdfErrorMessage.value = '';
@@ -1146,56 +1259,37 @@
                     };
 
                     const uploadPdf = async () => {
-                        if (!selectedPdfFile.value) {
-                            pdfErrorMessage.value = 'PDFファイルを選択してください。';
-                            return;
-                        }
-                        if (!supabase) {
-                            pdfErrorMessage.value = 'Supabaseの設定キーが未設定です。';
-                            return;
-                        }
-
+                        if (!selectedPdfFile.value || !supabase) return;
                         isUploadingPdf.value = true;
                         pdfErrorMessage.value = '';
-
                         try {
                             const file = selectedPdfFile.value;
-                            const randomStr = Math.random().toString(36).substring(2, 9);
-                            const storageFileName = `pdf_${Date.now()}_${randomStr}.pdf`;
+                            const storageFileName = `pdf_${Date.now()}_${Math.random().toString(36).substring(2, 9)}.pdf`;
 
-                            // Supabase Storage 'pdfs' バケットに保存 (ブラウザ閲覧可能なようcontentTypeを設定)
                             const { error: storageError } = await supabase.storage
                                 .from('pdfs')
-                                .upload(storageFileName, file, { 
+                                .upload(storageFileName, file, {
                                     contentType: 'application/pdf',
-                                    cacheControl: '3600', 
-                                    upsert: false 
+                                    cacheControl: '3600',
+                                    upsert: false
                                 });
-
                             if (storageError) throw new Error(`【Storageエラー】${storageError.message}`);
 
-                            const { data: publicUrlData } = supabase.storage
-                                .from('pdfs')
-                                .getPublicUrl(storageFileName);
+                            const { data: publicUrlData } = supabase.storage.from('pdfs').getPublicUrl(storageFileName);
+                            const expiresAtIso = new Date(Date.now() + EXPIRATION_TIME_MS).toISOString();
 
-                            const now = Date.now();
-                            const expiresAtIso = new Date(now + EXPIRATION_TIME_MS).toISOString();
-
-                            const { error: dbError } = await supabase
-                                .from('pdfs')
-                                .insert([{
-                                    file_name: file.name,
-                                    file_url: publicUrlData.publicUrl,
-                                    file_size: file.size,
-                                    expires_at: expiresAtIso
-                                }]);
-
+                            const { error: dbError } = await supabase.from('pdfs').insert([{
+                                file_name: file.name,
+                                file_url: publicUrlData.publicUrl,
+                                file_size: file.size,
+                                expires_at: expiresAtIso
+                            }]);
                             if (dbError) throw new Error(`【DBエラー】${dbError.message}`);
 
                             cancelPdfPost();
                             await fetchPdfs();
+                            showToast('PDFを共有しました');
                         } catch (err) {
-                            console.error('Upload PDF Error:', err);
                             pdfErrorMessage.value = err.message || 'アップロードに失敗しました。';
                         } finally {
                             isUploadingPdf.value = false;
@@ -1204,23 +1298,23 @@
 
                     const deletePdf = async (id) => {
                         if (!supabase) return;
-                        try {
-                            const { error } = await supabase.from('pdfs').delete().eq('id', id);
-                            if (error) throw error;
+                        const { error } = await supabase.from('pdfs').delete().eq('id', id);
+                        if (!error) {
                             await fetchPdfs();
-                        } catch (err) {
-                            console.error('Delete PDF Error:', err);
+                            showToast('PDFを削除しました');
                         }
                     };
 
-                    // グローバルペーストハンドラ（画像タブ時のみ画像をキャッチ）
+                    // スマートペースト（どのタブにいても画像ペーストをキャッチして画像タブへ遷移）
                     const handlePaste = (event) => {
-                        if (activeTab.value !== 'photo') return;
-                        const items = (event.clipboardData || event.originalEvent.clipboardData).items;
+                        if (event.target.tagName === 'TEXTAREA' || event.target.tagName === 'INPUT') return;
+                        const items = (event.clipboardData || event.originalEvent?.clipboardData)?.items;
+                        if (!items) return;
                         for (let item of items) {
                             if (item.kind === 'file' && item.type.startsWith('image/')) {
-                                const file = item.getAsFile();
-                                processImageFile(file);
+                                activeTab.value = 'photo';
+                                processImageFile(item.getAsFile());
+                                showToast('画像を読み込みました');
                                 break;
                             }
                         }
@@ -1228,13 +1322,20 @@
 
                     // ===================== 共通ユーティリティ =====================
                     const formatTimeLeft = (expiresAt) => {
-                        const diff = expiresAt - Date.now();
+                        const diff = expiresAt - now.value;
                         if (diff <= 0) return '00:00';
                         const totalSeconds = Math.floor(diff / 1000);
                         const minutes = Math.floor(totalSeconds / 60);
                         const seconds = totalSeconds % 60;
                         return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
                     };
+
+                    const getProgressPercent = (expiresAt) => {
+                        const diff = Math.max(0, expiresAt - now.value);
+                        return Math.min(100, (diff / EXPIRATION_TIME_MS) * 100);
+                    };
+
+                    const isUrgent = (expiresAt) => (expiresAt - now.value) < 60000;
 
                     const formatCreatedTime = (timestamp) => {
                         return new Date(timestamp).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
@@ -1250,121 +1351,46 @@
 
                     const startExpirationCheck = () => {
                         timerInterval = setInterval(() => {
-                            const now = Date.now();
-                            photos.value = photos.value.filter(item => item.expiresAt > now);
-                            texts.value = texts.value.filter(item => item.expiresAt > now);
-                            excels.value = excels.value.filter(item => item.expiresAt > now);
-                            pdfs.value = pdfs.value.filter(item => item.expiresAt > now);
+                            const current = Date.now();
+                            now.value = current;
+                            photos.value = photos.value.filter(item => item.expiresAt > current);
+                            texts.value = texts.value.filter(item => item.expiresAt > current);
+                            excels.value = excels.value.filter(item => item.expiresAt > current);
+                            pdfs.value = pdfs.value.filter(item => item.expiresAt > current);
                         }, 1000);
                     };
 
-                    const subscribeRealtime = () => {
-                        if (!supabase) return;
-                        try {
-                            photoChannel = supabase
-                                .channel('public:photos')
-                                .on('postgres_changes', { event: '*', schema: 'public', table: 'photos' }, () => {
-                                    fetchPhotos();
-                                })
-                                .subscribe();
-
-                            textChannel = supabase
-                                .channel('public:texts')
-                                .on('postgres_changes', { event: '*', schema: 'public', table: 'texts' }, () => {
-                                    fetchTexts();
-                                })
-                                .subscribe();
-
-                            excelChannel = supabase
-                                .channel('public:excels')
-                                .on('postgres_changes', { event: '*', schema: 'public', table: 'excels' }, () => {
-                                    fetchExcels();
-                                })
-                                .subscribe();
-
-                            pdfChannel = supabase
-                                .channel('public:pdfs')
-                                .on('postgres_changes', { event: '*', schema: 'public', table: 'pdfs' }, () => {
-                                    fetchPdfs();
-                                })
-                                .subscribe();
-                        } catch (err) {
-                            console.warn('Realtime subscription error:', err);
-                        }
-                    };
-
                     onMounted(() => {
-                        fetchPhotos();
-                        fetchTexts();
-                        fetchExcels();
-                        fetchPdfs();
+                        refreshAll(false);
                         subscribeRealtime();
                         startExpirationCheck();
                         refreshIcons();
                         window.addEventListener('paste', handlePaste);
+                        document.addEventListener('visibilitychange', handleVisibilityChange);
+                        window.addEventListener('online', handleOnline);
                     });
 
                     onUnmounted(() => {
                         if (timerInterval) clearInterval(timerInterval);
-                        if (photoChannel && supabase) supabase.removeChannel(photoChannel);
-                        if (textChannel && supabase) supabase.removeChannel(textChannel);
-                        if (excelChannel && supabase) supabase.removeChannel(excelChannel);
-                        if (pdfChannel && supabase) supabase.removeChannel(pdfChannel);
+                        unsubscribeRealtime();
                         window.removeEventListener('paste', handlePaste);
+                        document.removeEventListener('visibilitychange', handleVisibilityChange);
+                        window.removeEventListener('online', handleOnline);
                     });
 
                     return {
-                        activeTab,
-                        switchTab,
-                        headerIcon,
-                        headerIconColor,
-                        // 写真
-                        photos,
-                        imagePreview,
-                        imageErrorMessage,
-                        isUploadingImage,
-                        isDragging,
-                        handleFileSelect,
-                        handleDrop,
-                        uploadPhoto,
-                        cancelImagePost,
-                        deletePhoto,
-                        // 文章
-                        texts,
-                        textContent,
-                        textErrorMessage,
-                        isUploadingText,
-                        submitText,
-                        deleteText,
-                        copyText,
-                        copiedId,
-                        // Excel
-                        excels,
-                        selectedExcelFile,
-                        excelErrorMessage,
-                        isUploadingExcel,
-                        isDraggingExcel,
-                        handleExcelSelect,
-                        handleDropExcel,
-                        cancelExcelPost,
-                        uploadExcel,
-                        deleteExcel,
-                        // PDF
-                        pdfs,
-                        selectedPdfFile,
-                        pdfErrorMessage,
-                        isUploadingPdf,
-                        isDraggingPdf,
-                        handlePdfSelect,
-                        handleDropPdf,
-                        cancelPdfPost,
-                        uploadPdf,
-                        deletePdf,
-                        // 共通
-                        configError,
-                        formatTimeLeft,
-                        formatCreatedTime,
-                        formatFileSize
+                        activeTab, switchTab, headerIcon, headerIconColor, headerIconBg,
+                        isRefreshing, lastSyncedAt, refreshAll, toast, lightboxSrc,
+                        confirmDeleteKey, handleConfirmDelete,
+                        photos, imagePreview, imageErrorMessage, isUploadingImage, isDragging,
+                        handleFileSelect, handleDrop, uploadPhoto, cancelImagePost,
+                        texts, textContent, textErrorMessage, isUploadingText, submitText, copyText, copiedId, pasteFromClipboard,
+                        isTextExpanded, toggleTextExpand,
+                        excels, selectedExcelFile, excelErrorMessage, isUploadingExcel, isDraggingExcel,
+                        handleExcelSelect, handleDropExcel, cancelExcelPost, uploadExcel,
+                        pdfs, selectedPdfFile, pdfErrorMessage, isUploadingPdf, isDraggingPdf,
+                        handlePdfSelect, handleDropPdf, cancelPdfPost, uploadPdf,
+                        configError, formatTimeLeft, getProgressPercent, isUrgent, formatCreatedTime, formatFileSize
                     };
                 }
             }).mount('#app');
